@@ -1,0 +1,51 @@
+; Engine configuration file.
+; Driftwide client — Godot 4.3 or newer.
+
+config_version=5
+
+[application]
+
+config/name="Driftwide"
+config/description="An endless tropical archipelago. Explore, build, hang out."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+textures/default_filters/use_nearest_mipmap_filter=true
+anti_aliasing/quality/msaa_3d=0
+
+[shader_globals]
+
+ps2_fog_color={
+"type": "color",
+"value": Color(0.62, 0.82, 0.88, 1)
+}
+ps2_fog_near={
+"type": "float",
+"value": 40.0
+}
+ps2_fog_far={
+"type": "float",
+"value": 150.0
+}
+ps2_light={
+"type": "float",
+"value": 1.0
+}
+ps2_snap={
+"type": "float",
+"value": 240.0
+}

@@ -1,0 +1,29 @@
+{
+  "admins": [],
+  "first_player_admin": true,
+  "mode": "open",
+  "allowlist": [],
+  "default_role": "member",
+  "roles": {
+    "visitor": {
+      "tag": "Visitor",
+      "color": "#b8b8b8",
+      "permissions": ["chat", "nick", "avatar", "travel"]
+    },
+    "member": {
+      "tag": "Member",
+      "color": "#8fd18f",
+      "permissions": ["@visitor", "shout", "fly", "build", "terrain", "claim", "spot"]
+    },
+    "moderator": {
+      "tag": "Mod",
+      "color": "#5cc8ff",
+      "permissions": ["@member", "kick", "mute", "announce", "build_anywhere", "manage_spots"]
+    },
+    "admin": {
+      "tag": "Admin",
+      "color": "#ff6a5c",
+      "permissions": ["*"]
+    }
+  }
+}

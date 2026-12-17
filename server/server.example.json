@@ -1,0 +1,68 @@
+{
+  "server": {
+    "name": "Driftwide Server",
+    "motd": "Welcome to Driftwide. The world ends only where the disk does.",
+    "listen": ":7777",
+    "public_address": "",
+    "lan_discovery": true,
+    "max_players": 64
+  },
+  "world": {
+    "seed": 0,
+    "max_storage_mb": 0,
+    "min_free_mb": 1024,
+    "max_radius_chunks": 0,
+    "day_length_min": 40,
+    "generation": {
+      "terrain": "normal",
+      "hills": 1,
+      "flat_height": 3,
+      "rivers": true,
+      "plants": 1,
+      "landmarks": true
+    }
+  },
+  "players": {
+    "allow_flight": true,
+    "allow_plot_radio": true,
+    "max_plots": 64,
+    "max_pieces": 20000,
+    "max_spots": 10,
+    "chat_radius": 48
+  },
+  "building": {
+    "max_pieces_per_chunk": 400,
+    "build_reach": 10,
+    "terrain_reach": 30,
+    "brush_max": 16,
+    "terrain_min_cm": -4000,
+    "terrain_max_cm": 6000
+  },
+  "avatars": {
+    "max_kb": 2048,
+    "max_tris": 12000,
+    "min_height": 0.6,
+    "max_height": 2.4,
+    "max_width": 1.4,
+    "max_depth": 1.2
+  },
+  "backups": {
+    "every_min": 60,
+    "keep": 6,
+    "folder": "backups"
+  },
+  "permissions_file": "permissions.json",
+  "advanced": {
+    "data_dir": "data",
+    "tls": true,
+    "tls_cert_file": "",
+    "tls_key_file": "",
+    "pow_base_bits": 18,
+    "pow_max_bits": 24,
+    "auth_timeout_sec": 90,
+    "max_conns_per_ip": 4,
+    "interest_radius_chunks": 8,
+    "view_radius_chunks": 5,
+    "max_speed": 28
+  }
+}

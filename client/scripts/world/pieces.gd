@@ -1,0 +1,349 @@
+class_name Pieces
+## The building catalog: 47 pieces in 7 categories. Each piece is described
+## as a few simple shapes and built into a low-poly, vertex-coloured mesh.
+## Origin = bottom centre. Walls run along X and are 0.2 m thick in Z.
+##
+## The index of each entry is what goes over the network, so only ever add
+## new pieces at the END of the list (and raise piece_types on the server).
+
+const STEPS := 24                      # rotation steps (15 degrees)
+const TEXT_KINDS := [45, 46]
+
+const COLORS := [
+	Color(0.82, 0.68, 0.45), Color(0.6, 0.45, 0.3), Color(0.38, 0.25, 0.16), Color(0.95, 0.93, 0.86),
+	Color(0.95, 0.45, 0.38), Color(0.2, 0.7, 0.7), Color(1.0, 0.82, 0.3), Color(0.35, 0.6, 0.3),
+	Color(0.4, 0.45, 0.55), Color(0.78, 0.42, 0.25), Color(0.45, 0.7, 0.95), Color(1.0, 0.5, 0.7),
+	Color(0.7, 0.58, 0.9), Color(0.2, 0.2, 0.22), Color(0.6, 0.9, 0.75), Color(1.0, 0.95, 0.78)]
+const COLOR_NAMES := ["sand", "driftwood", "dark wood", "white", "coral", "lagoon", "sunflower", "palm",
+	"slate", "terracotta", "sky", "hibiscus", "lavender", "charcoal", "mint", "cream"]
+
+const CATEGORIES := ["Structure", "Roofs", "Docks & Beach", "Lights", "Furniture", "Nature", "Signs"]
+
+const STRAW := Color(0.86, 0.72, 0.42)
+const WOOD := Color(0.42, 0.29, 0.18)
+const STONE := Color(0.5, 0.48, 0.45)
+const LEAF := Color(0.22, 0.55, 0.2)
+const FLAME := Color(1.6, 1.1, 0.35)
+const WARM := Color(1.0, 0.72, 0.38)
+
+# Each entry: name, category index, size (for snapping), parts, optional light / text.
+# Part shapes: ["box", min, max, colour], ["prism", from, to, r_from, r_to, sides, colour],
+# ["wedge", min, max, colour] (rises toward +Z), ["wedge_back", min, max, colour] (rises toward -Z),
+# ["cone", base_centre, radius, height, sides, colour], ["blob", centre, radii, colour],
+# ["palm"], ["leaves", centre, count, length, colour].
+# A colour of 1.0 (a number) means "the piece colour times that"; a Color is fixed.
+static var CATALOG := [
+	# --- Structure (0-14)
+	{"name": "Floor", "cat": 0, "size": Vector3(2, 0.2, 2), "parts": [["box", Vector3(-1, 0, -1), Vector3(1, 0.2, 1), 1.0]]},
+	{"name": "Big Floor", "cat": 0, "size": Vector3(4, 0.2, 4), "parts": [["box", Vector3(-2, 0, -2), Vector3(2, 0.2, 2), 1.0]]},
+	{"name": "Half Floor", "cat": 0, "size": Vector3(2, 0.2, 1), "parts": [["box", Vector3(-1, 0, -0.5), Vector3(1, 0.2, 0.5), 1.0]]},
+	{"name": "Wall", "cat": 0, "size": Vector3(2, 2.6, 0.2), "parts": [["box", Vector3(-1, 0, -0.1), Vector3(1, 2.6, 0.1), 1.0]]},
+	{"name": "Half Wall", "cat": 0, "size": Vector3(2, 1.3, 0.2), "parts": [["box", Vector3(-1, 0, -0.1), Vector3(1, 1.3, 0.1), 1.0]]},
+	{"name": "Window Wall", "cat": 0, "size": Vector3(2, 2.6, 0.2), "parts": [
+		["box", Vector3(-1, 0, -0.1), Vector3(1, 1.0, 0.1), 1.0], ["box", Vector3(-1, 2.0, -0.1), Vector3(1, 2.6, 0.1), 1.0],
+		["box", Vector3(-1, 1.0, -0.1), Vector3(-0.55, 2.0, 0.1), 1.0], ["box", Vector3(0.55, 1.0, -0.1), Vector3(1, 2.0, 0.1), 1.0],
+		["box", Vector3(-0.6, 0.95, -0.14), Vector3(0.6, 1.02, 0.14), 0.8]]},
+	{"name": "Door Frame", "cat": 0, "size": Vector3(2, 2.6, 0.2), "parts": [
+		["box", Vector3(-1, 0, -0.1), Vector3(-0.5, 2.6, 0.1), 1.0], ["box", Vector3(0.5, 0, -0.1), Vector3(1, 2.6, 0.1), 1.0],
+		["box", Vector3(-0.5, 2.1, -0.1), Vector3(0.5, 2.6, 0.1), 1.0]]},
+	{"name": "Wide Arch", "cat": 0, "size": Vector3(2, 2.6, 0.3), "parts": [
+		["box", Vector3(-1, 0, -0.15), Vector3(-0.75, 2.6, 0.15), 1.0], ["box", Vector3(0.75, 0, -0.15), Vector3(1, 2.6, 0.15), 1.0],
+		["box", Vector3(-0.75, 2.25, -0.15), Vector3(0.75, 2.6, 0.15), 1.0],
+		["box", Vector3(-0.75, 1.95, -0.15), Vector3(-0.45, 2.25, 0.15), 0.9], ["box", Vector3(0.45, 1.95, -0.15), Vector3(0.75, 2.25, 0.15), 0.9]]},
+	{"name": "Pillar", "cat": 0, "size": Vector3(0.3, 2.6, 0.3), "parts": [["box", Vector3(-0.15, 0, -0.15), Vector3(0.15, 2.6, 0.15), 1.0]]},
+	{"name": "Beam", "cat": 0, "size": Vector3(2, 0.25, 0.25), "parts": [["box", Vector3(-1, 0, -0.125), Vector3(1, 0.25, 0.125), 1.0]]},
+	{"name": "Fence", "cat": 0, "size": Vector3(2, 1.1, 0.15), "parts": [
+		["box", Vector3(-1, 0, -0.07), Vector3(-0.86, 1.1, 0.07), 0.85], ["box", Vector3(0.86, 0, -0.07), Vector3(1, 1.1, 0.07), 0.85],
+		["box", Vector3(-1, 0.35, -0.04), Vector3(1, 0.47, 0.04), 1.0], ["box", Vector3(-1, 0.8, -0.04), Vector3(1, 0.92, 0.04), 1.0]]},
+	{"name": "Railing", "cat": 0, "size": Vector3(2, 1.0, 0.1), "parts": [
+		["box", Vector3(-1, 0.92, -0.06), Vector3(1, 1.0, 0.06), 1.0],
+		["box", Vector3(-0.97, 0, -0.03), Vector3(-0.91, 0.92, 0.03), 0.9], ["box", Vector3(-0.53, 0, -0.03), Vector3(-0.47, 0.92, 0.03), 0.9],
+		["box", Vector3(-0.03, 0, -0.03), Vector3(0.03, 0.92, 0.03), 0.9], ["box", Vector3(0.47, 0, -0.03), Vector3(0.53, 0.92, 0.03), 0.9],
+		["box", Vector3(0.91, 0, -0.03), Vector3(0.97, 0.92, 0.03), 0.9]]},
+	{"name": "Stairs", "cat": 0, "size": Vector3(2, 2.6, 2), "parts": [
+		["box", Vector3(-1, 0, -1), Vector3(1, 0.52, 1), 1.0], ["box", Vector3(-1, 0.52, -0.6), Vector3(1, 1.04, 1), 0.95],
+		["box", Vector3(-1, 1.04, -0.2), Vector3(1, 1.56, 1), 1.0], ["box", Vector3(-1, 1.56, 0.2), Vector3(1, 2.08, 1), 0.95],
+		["box", Vector3(-1, 2.08, 0.6), Vector3(1, 2.6, 1), 1.0]]},
+	{"name": "Ramp", "cat": 0, "size": Vector3(2, 1.3, 2), "parts": [["wedge", Vector3(-1, 0, -1), Vector3(1, 1.3, 1), 1.0]]},
+	{"name": "Ladder", "cat": 0, "size": Vector3(0.8, 2.6, 0.1), "parts": [
+		["box", Vector3(-0.4, 0, -0.04), Vector3(-0.32, 2.6, 0.04), 1.0], ["box", Vector3(0.32, 0, -0.04), Vector3(0.4, 2.6, 0.04), 1.0],
+		["box", Vector3(-0.32, 0.3, -0.03), Vector3(0.32, 0.36, 0.03), 0.85], ["box", Vector3(-0.32, 0.75, -0.03), Vector3(0.32, 0.81, 0.03), 0.85],
+		["box", Vector3(-0.32, 1.2, -0.03), Vector3(0.32, 1.26, 0.03), 0.85], ["box", Vector3(-0.32, 1.65, -0.03), Vector3(0.32, 1.71, 0.03), 0.85],
+		["box", Vector3(-0.32, 2.1, -0.03), Vector3(0.32, 2.16, 0.03), 0.85]]},
+	# --- Roofs (15-20)
+	{"name": "Slope Roof", "cat": 1, "size": Vector3(2.2, 1.2, 2.2), "parts": [["wedge", Vector3(-1.1, 0, -1.1), Vector3(1.1, 1.2, 1.1), 1.0]]},
+	{"name": "Steep Roof", "cat": 1, "size": Vector3(2.2, 2.2, 2.2), "parts": [["wedge", Vector3(-1.1, 0, -1.1), Vector3(1.1, 2.2, 1.1), 1.0]]},
+	{"name": "Roof Peak", "cat": 1, "size": Vector3(2.2, 1.2, 2.2), "parts": [
+		["wedge", Vector3(-1.1, 0, -1.1), Vector3(1.1, 1.2, 0), 1.0], ["wedge_back", Vector3(-1.1, 0, 0), Vector3(1.1, 1.2, 1.1), 0.9]]},
+	{"name": "Flat Roof", "cat": 1, "size": Vector3(2.2, 0.3, 2.2), "parts": [
+		["box", Vector3(-1.1, 0, -1.1), Vector3(1.1, 0.15, 1.1), 1.0], ["box", Vector3(-1.1, 0.15, -1.1), Vector3(1.1, 0.3, -0.95), 0.85],
+		["box", Vector3(-1.1, 0.15, 0.95), Vector3(1.1, 0.3, 1.1), 0.85]]},
+	{"name": "Thatch Hut Roof", "cat": 1, "size": Vector3(3.6, 1.8, 3.6), "parts": [["cone", Vector3.ZERO, 1.8, 1.8, 10, STRAW]]},
+	{"name": "Thatch Slope", "cat": 1, "size": Vector3(2.4, 1.3, 2.4), "parts": [
+		["wedge", Vector3(-1.2, 0, -1.2), Vector3(1.2, 1.3, 1.2), STRAW], ["box", Vector3(-1.2, -0.08, -1.25), Vector3(1.2, 0.08, -1.05), STRAW * 0.8]]},
+	# --- Docks & beach (21-27)
+	{"name": "Dock Planks", "cat": 2, "size": Vector3(2, 0.15, 4), "parts": [
+		["box", Vector3(-1, 0, -2), Vector3(-0.52, 0.15, 2), 1.0], ["box", Vector3(-0.48, 0, -2), Vector3(-0.02, 0.15, 2), 0.92],
+		["box", Vector3(0.02, 0, -2), Vector3(0.48, 0.15, 2), 1.0], ["box", Vector3(0.52, 0, -2), Vector3(1, 0.15, 2), 0.92]]},
+	{"name": "Dock Post", "cat": 2, "size": Vector3(0.3, 2.5, 0.3), "parts": [["prism", Vector3(0, -1.5, 0), Vector3(0, 1.0, 0), 0.15, 0.14, 6, 1.0]]},
+	{"name": "Rope Bridge", "cat": 2, "size": Vector3(1.4, 1.1, 2), "parts": [
+		["box", Vector3(-0.6, 0, -0.95), Vector3(0.6, 0.08, -0.55), 1.0], ["box", Vector3(-0.6, 0, -0.45), Vector3(0.6, 0.08, -0.05), 0.92],
+		["box", Vector3(-0.6, 0, 0.05), Vector3(0.6, 0.08, 0.45), 1.0], ["box", Vector3(-0.6, 0, 0.55), Vector3(0.6, 0.08, 0.95), 0.92],
+		["box", Vector3(-0.7, 1.0, -1), Vector3(-0.66, 1.04, 1), STRAW], ["box", Vector3(0.66, 1.0, -1), Vector3(0.7, 1.04, 1), STRAW]]},
+	{"name": "Beach Umbrella", "cat": 2, "size": Vector3(2.4, 2.4, 2.4), "parts": [
+		["prism", Vector3.ZERO, Vector3(0, 2.2, 0), 0.04, 0.04, 4, Color(0.95, 0.95, 0.9)], ["cone", Vector3(0, 1.9, 0), 1.2, 0.5, 8, 1.0]]},
+	{"name": "Surfboard", "cat": 2, "size": Vector3(0.6, 2.0, 0.15), "parts": [["blob", Vector3(0, 1.0, 0), Vector3(0.28, 1.0, 0.06), 1.0]]},
+	{"name": "Hammock", "cat": 2, "size": Vector3(3.2, 1.6, 1), "parts": [
+		["prism", Vector3(-1.6, 0, 0), Vector3(-1.6, 1.6, 0), 0.08, 0.07, 5, WOOD], ["prism", Vector3(1.6, 0, 0), Vector3(1.6, 1.6, 0), 0.08, 0.07, 5, WOOD],
+		["hammock", 1.0]]},
+	{"name": "Fire Pit", "cat": 2, "size": Vector3(1.4, 0.6, 1.4), "light": [Vector3(0, 0.8, 0), WARM, 10.0], "parts": [["firepit"]]},
+	# --- Lights (28-30)
+	{"name": "Tiki Torch", "cat": 3, "size": Vector3(0.3, 2.4, 0.3), "light": [Vector3(0, 2.4, 0), WARM, 9.0], "parts": [
+		["prism", Vector3.ZERO, Vector3(0, 1.9, 0), 0.07, 0.06, 5, WOOD], ["prism", Vector3(0, 1.9, 0), Vector3(0, 2.2, 0), 0.12, 0.14, 6, 1.0],
+		["blob", Vector3(0, 2.35, 0), Vector3(0.12, 0.2, 0.12), FLAME]]},
+	{"name": "Lantern Post", "cat": 3, "size": Vector3(0.4, 2.3, 0.4), "light": [Vector3(0, 2.0, 0), WARM, 10.0], "parts": [
+		["box", Vector3(-0.06, 0, -0.06), Vector3(0.06, 1.8, 0.06), 1.0], ["box", Vector3(-0.17, 1.8, -0.17), Vector3(0.17, 2.2, 0.17), FLAME * 0.8],
+		["box", Vector3(-0.2, 2.2, -0.2), Vector3(0.2, 2.3, 0.2), 1.0]]},
+	{"name": "Hanging Lantern", "cat": 3, "size": Vector3(0.4, 0.8, 0.4), "light": [Vector3(0, 0.25, 0), WARM, 8.0], "parts": [
+		["box", Vector3(-0.015, 0.45, -0.015), Vector3(0.015, 0.8, 0.015), Color(0.2, 0.2, 0.2)],
+		["box", Vector3(-0.15, 0.05, -0.15), Vector3(0.15, 0.45, 0.15), FLAME * 0.8], ["box", Vector3(-0.18, 0.4, -0.18), Vector3(0.18, 0.48, 0.18), 1.0],
+		["box", Vector3(-0.18, 0, -0.18), Vector3(0.18, 0.06, 0.18), 1.0]]},
+	# --- Furniture (31-40)
+	{"name": "Bench", "cat": 4, "size": Vector3(1.8, 0.5, 0.5), "parts": [
+		["box", Vector3(-0.9, 0.4, -0.25), Vector3(0.9, 0.5, 0.25), 1.0],
+		["box", Vector3(-0.8, 0, -0.2), Vector3(-0.68, 0.4, 0.2), 0.8], ["box", Vector3(0.68, 0, -0.2), Vector3(0.8, 0.4, 0.2), 0.8]]},
+	{"name": "Chair", "cat": 4, "size": Vector3(0.6, 1.0, 0.6), "parts": [
+		["box", Vector3(-0.3, 0.42, -0.3), Vector3(0.3, 0.5, 0.3), 1.0], ["box", Vector3(-0.3, 0.5, 0.22), Vector3(0.3, 1.0, 0.3), 1.0],
+		["box", Vector3(-0.28, 0, -0.28), Vector3(-0.22, 0.42, -0.22), 0.8], ["box", Vector3(0.22, 0, -0.28), Vector3(0.28, 0.42, -0.22), 0.8],
+		["box", Vector3(-0.28, 0, 0.22), Vector3(-0.22, 0.42, 0.28), 0.8], ["box", Vector3(0.22, 0, 0.22), Vector3(0.28, 0.42, 0.28), 0.8]]},
+	{"name": "Table", "cat": 4, "size": Vector3(1.6, 0.8, 1), "parts": [
+		["box", Vector3(-0.8, 0.72, -0.5), Vector3(0.8, 0.8, 0.5), 1.0],
+		["box", Vector3(-0.72, 0, -0.42), Vector3(-0.64, 0.72, -0.34), 0.8], ["box", Vector3(0.64, 0, -0.42), Vector3(0.72, 0.72, -0.34), 0.8],
+		["box", Vector3(-0.72, 0, 0.34), Vector3(-0.64, 0.72, 0.42), 0.8], ["box", Vector3(0.64, 0, 0.34), Vector3(0.72, 0.72, 0.42), 0.8]]},
+	{"name": "Bed", "cat": 4, "size": Vector3(1.2, 0.6, 2.1), "parts": [
+		["box", Vector3(-0.6, 0, -1.05), Vector3(0.6, 0.3, 1.05), WOOD], ["box", Vector3(-0.55, 0.3, -1.0), Vector3(0.55, 0.5, 1.0), 1.0],
+		["box", Vector3(-0.4, 0.5, 0.65), Vector3(0.4, 0.62, 0.95), Color(0.97, 0.97, 0.95)]]},
+	{"name": "Shelf", "cat": 4, "size": Vector3(1.2, 1.8, 0.4), "parts": [
+		["box", Vector3(-0.6, 0, 0.15), Vector3(0.6, 1.8, 0.2), 0.85],
+		["box", Vector3(-0.6, 0.05, -0.2), Vector3(0.6, 0.1, 0.2), 1.0], ["box", Vector3(-0.6, 0.65, -0.2), Vector3(0.6, 0.7, 0.2), 1.0],
+		["box", Vector3(-0.6, 1.25, -0.2), Vector3(0.6, 1.3, 0.2), 1.0], ["box", Vector3(-0.6, 1.75, -0.2), Vector3(0.6, 1.8, 0.2), 1.0],
+		["box", Vector3(-0.6, 0, -0.2), Vector3(-0.55, 1.8, 0.2), 0.9], ["box", Vector3(0.55, 0, -0.2), Vector3(0.6, 1.8, 0.2), 0.9]]},
+	{"name": "Rug", "cat": 4, "size": Vector3(2, 0.03, 1.4), "parts": [
+		["box", Vector3(-1, 0, -0.7), Vector3(1, 0.02, 0.7), Color(0.95, 0.9, 0.78)], ["box", Vector3(-0.85, 0.01, -0.55), Vector3(0.85, 0.03, 0.55), 1.0]]},
+	{"name": "Counter", "cat": 4, "size": Vector3(2, 1.0, 0.7), "parts": [
+		["box", Vector3(-1, 0, -0.3), Vector3(1, 0.9, 0.35), 1.0], ["box", Vector3(-1.02, 0.9, -0.35), Vector3(1.02, 1.0, 0.37), Color(0.95, 0.93, 0.86)]]},
+	{"name": "Crate", "cat": 4, "size": Vector3(0.8, 0.8, 0.8), "parts": [
+		["box", Vector3(-0.4, 0, -0.4), Vector3(0.4, 0.8, 0.4), 1.0], ["box", Vector3(-0.42, 0.35, -0.42), Vector3(0.42, 0.45, 0.42), 0.75]]},
+	{"name": "Barrel", "cat": 4, "size": Vector3(0.7, 1.0, 0.7), "parts": [
+		["prism", Vector3.ZERO, Vector3(0, 0.5, 0), 0.3, 0.36, 8, 1.0], ["prism", Vector3(0, 0.5, 0), Vector3(0, 1.0, 0), 0.36, 0.3, 8, 1.0],
+		["prism", Vector3(0, 0.2, 0), Vector3(0, 0.26, 0), 0.35, 0.35, 8, Color(0.3, 0.3, 0.3)],
+		["prism", Vector3(0, 0.74, 0), Vector3(0, 0.8, 0), 0.35, 0.35, 8, Color(0.3, 0.3, 0.3)]]},
+	{"name": "Potted Plant", "cat": 4, "size": Vector3(0.6, 1.0, 0.6), "parts": [
+		["prism", Vector3.ZERO, Vector3(0, 0.4, 0), 0.18, 0.25, 8, 1.0], ["leaves", Vector3(0, 0.38, 0), 7, 0.6, LEAF]]},
+	# --- Nature (41-44)
+	{"name": "Palm Tree", "cat": 5, "size": Vector3(1, 7, 1), "parts": [["palm"]]},
+	{"name": "Flower Bed", "cat": 5, "size": Vector3(2, 0.4, 1), "parts": [["flowerbed"]]},
+	{"name": "Hedge", "cat": 5, "size": Vector3(2, 1.1, 0.8), "parts": [
+		["blob", Vector3(-0.5, 0.55, 0), Vector3(0.65, 0.6, 0.45), LEAF], ["blob", Vector3(0.5, 0.55, 0), Vector3(0.65, 0.6, 0.45), LEAF * 1.08]]},
+	{"name": "Boulder", "cat": 5, "size": Vector3(2.2, 1.4, 1.8), "parts": [
+		["blob", Vector3(0, 0.6, 0), Vector3(1.1, 0.8, 0.9), STONE], ["blob", Vector3(0.7, 0.3, 0.4), Vector3(0.5, 0.4, 0.5), STONE * 0.9]]},
+	# --- Signs (45-46)
+	# "text": [centre of the writing, unused, writable area of the board (m)]
+	# The post stops just inside the board's bottom edge and is thinner than
+	# the board, so it never pokes out above or shows through the face.
+	{"name": "Sign Post", "cat": 6, "size": Vector3(1.2, 1.75, 0.1), "text": [Vector3(0, 1.45, 0.06), 0.0, Vector2(1.06, 0.5)], "parts": [
+		["box", Vector3(-0.05, 0, -0.035), Vector3(0.05, 1.22, 0.035), WOOD], ["box", Vector3(-0.6, 1.15, -0.05), Vector3(0.6, 1.75, 0.05), 1.0]]},
+	{"name": "Wall Sign", "cat": 6, "size": Vector3(1.2, 0.6, 0.06), "text": [Vector3(0, 0.3, 0.04), 0.0, Vector2(1.06, 0.5)], "parts": [
+		["box", Vector3(-0.6, 0, -0.03), Vector3(0.6, 0.6, 0.03), 1.0]]},
+]
+
+static var _cache := {}
+
+
+static func count() -> int:
+	return CATALOG.size()
+
+
+static func def(kind: int) -> Dictionary:
+	return CATALOG[clampi(kind, 0, CATALOG.size() - 1)]
+
+
+static func piece_name(kind: int) -> String:
+	return str(def(kind)["name"])
+
+
+static func size_of(kind: int) -> Vector3:
+	return def(kind)["size"]
+
+
+static func kinds_in(cat: int) -> Array:
+	var out: Array = []
+	for i in CATALOG.size():
+		if int(CATALOG[i]["cat"]) == cat:
+			out.append(i)
+	return out
+
+
+static func _col(spec, c: Color) -> Color:
+	if spec is Color:
+		return spec
+	return c * float(spec)
+
+
+static func mesh(kind: int, color_idx: int) -> ArrayMesh:
+	var key := kind * 100 + color_idx
+	if _cache.has(key):
+		return _cache[key]
+	PropMeshes.ensure()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c: Color = COLORS[clampi(color_idx, 0, COLORS.size() - 1)]
+	for part in def(kind)["parts"]:
+		_part(st, part, c)
+	st.index()
+	var m := st.commit()
+	_cache[key] = m
+	return m
+
+
+static func _part(st: SurfaceTool, p: Array, c: Color) -> void:
+	match str(p[0]):
+		"box": box(st, p[1], p[2], _col(p[3], c))
+		"prism": PropMeshes.prism(st, p[1], p[2], p[3], p[4], p[5], _col(p[6], c), _col(p[6], c))
+		"wedge", "wedge_back":
+			var a: Vector3 = p[1]
+			var b: Vector3 = p[2]
+			var col := _col(p[3], c)
+			var lo_z := a.z if p[0] == "wedge" else b.z
+			var hi_z := b.z if p[0] == "wedge" else a.z
+			var l0 := Vector3(a.x, a.y, lo_z)
+			var l1 := Vector3(b.x, a.y, lo_z)
+			var h0 := Vector3(a.x, b.y, hi_z)
+			var h1 := Vector3(b.x, b.y, hi_z)
+			var f0 := Vector3(a.x, a.y, hi_z)
+			var f1 := Vector3(b.x, a.y, hi_z)
+			PropMeshes.quad(st, l0, l1, h1, h0, col)              # slope
+			PropMeshes.quad(st, f0, f1, h1, h0, col * 0.8)        # back face
+			PropMeshes.tri(st, l0, h0, f0, col * 0.85)            # sides
+			PropMeshes.tri(st, l1, f1, h1, col * 0.85)
+			PropMeshes.quad(st, l0, l1, f1, f0, col * 0.6)        # bottom
+		"cone":
+			var base: Vector3 = p[1]
+			var r: float = p[2]
+			var h: float = p[3]
+			var sides: int = p[4]
+			var col := _col(p[5], c)
+			for i in sides:
+				var a0 := TAU * i / sides
+				var a1 := TAU * (i + 1) / sides
+				PropMeshes.tri(st, base + Vector3(cos(a0) * r, 0, sin(a0) * r), base + Vector3(cos(a1) * r, 0, sin(a1) * r), base + Vector3(0, h, 0), col * (0.85 + 0.15 * (i % 2)))
+		"blob": PropMeshes.blob(st, p[1], p[2], _col(p[3], c), 17)
+		"leaves":
+			var at: Vector3 = p[1]
+			var n: int = p[2]
+			for i in n:
+				var a := TAU * i / n
+				PropMeshes.leaf(st, at, Vector3(cos(a), 0, sin(a)), float(p[3]), 0.14, 0.6, 0.5, _col(p[4], c), 3)
+		"palm":
+			st.append_from(PropMeshes.meshes[PropMeshes.PALM], 0, Transform3D.IDENTITY)
+		"hammock":
+			var cloth := _col(p[1], c)
+			var prev := Vector3(-1.5, 1.4, 0)
+			for i in range(1, 9):
+				var t := i / 8.0
+				var cur := Vector3(-1.5 + 3.0 * t, 1.4 - sin(PI * t) * 0.75, 0)
+				PropMeshes.quad(st, prev + Vector3(0, 0, -0.4), cur + Vector3(0, 0, -0.4), cur + Vector3(0, 0, 0.4), prev + Vector3(0, 0, 0.4), cloth * (0.9 + 0.1 * (i % 2)))
+				prev = cur
+		"firepit":
+			for i in 8:
+				var a := TAU * i / 8.0
+				PropMeshes.blob(st, Vector3(cos(a) * 0.55, 0.12, sin(a) * 0.55), Vector3(0.18, 0.14, 0.18), STONE * (0.9 + 0.1 * (i % 2)), i)
+			PropMeshes.prism(st, Vector3(-0.35, 0.08, -0.1), Vector3(0.35, 0.2, 0.1), 0.06, 0.06, 5, WOOD, WOOD)
+			PropMeshes.prism(st, Vector3(-0.1, 0.08, -0.35), Vector3(0.1, 0.2, 0.35), 0.06, 0.06, 5, WOOD, WOOD)
+			PropMeshes.blob(st, Vector3(0, 0.35, 0), Vector3(0.18, 0.3, 0.18), FLAME, 2)
+		"flowerbed":
+			box(st, Vector3(-1, 0, -0.5), Vector3(1, 0.2, 0.5), WOOD)
+			box(st, Vector3(-0.95, 0.2, -0.45), Vector3(0.95, 0.24, 0.45), Color(0.3, 0.2, 0.12))
+			for i in 10:
+				var x := -0.8 + 0.18 * i
+				var z := -0.2 if i % 2 == 0 else 0.2
+				var fc: Color = c if i % 3 == 0 else (Color(1, 0.85, 0.2) if i % 3 == 1 else Color(1, 0.95, 0.95))
+				PropMeshes.prism(st, Vector3(x, 0.24, z), Vector3(x, 0.38, z), 0.012, 0.012, 3, LEAF, LEAF)
+				PropMeshes.blob(st, Vector3(x, 0.4, z), Vector3(0.06, 0.04, 0.06), fc, i)
+
+
+static func box(st: SurfaceTool, a: Vector3, b: Vector3, c: Color) -> void:
+	var p := [Vector3(a.x, a.y, a.z), Vector3(b.x, a.y, a.z), Vector3(b.x, a.y, b.z), Vector3(a.x, a.y, b.z),
+		Vector3(a.x, b.y, a.z), Vector3(b.x, b.y, a.z), Vector3(b.x, b.y, b.z), Vector3(a.x, b.y, b.z)]
+	var faces := [[4, 5, 6, 7, 1.0], [0, 3, 2, 1, 0.6], [0, 1, 5, 4, 0.8], [2, 3, 7, 6, 0.85], [1, 2, 6, 5, 0.9], [3, 0, 4, 7, 0.75]]
+	for f in faces:
+		PropMeshes.quad(st, p[f[0]], p[f[1]], p[f[2]], p[f[3]], c * float(f[4]))
+
+
+static func rot_to_yaw(rot: int) -> float:
+	return rot * TAU / STEPS
+
+
+const TEXT_PIXEL := 0.004            # metres per text pixel on signs
+const TEXT_SIZES := [40, 34, 28, 24, 20, 17, 14, 12]
+
+
+## The biggest font size at which `text` fits inside `area` (metres) on a
+## sign, wrapping at words and splitting words that are too long.
+static func fit_font_size(text: String, area: Vector2) -> int:
+	var font := ThemeDB.fallback_font
+	if font == null:
+		return 24
+	var w := area.x / TEXT_PIXEL
+	var h := area.y / TEXT_PIXEL
+	var flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_GRAPHEME_BOUND | TextServer.BREAK_ADAPTIVE
+	for fs in TEXT_SIZES:
+		var sz := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, w, fs, -1, flags)
+		if sz.y <= h and sz.x <= w + 1.0:
+			return fs
+	return TEXT_SIZES[TEXT_SIZES.size() - 1]
+
+
+static func make_node(kind: int, color_idx: int, rot: int, text: String = "") -> StaticBody3D:
+	var body := StaticBody3D.new()
+	var mi := MeshInstance3D.new()
+	mi.name = "Mesh"
+	mi.mesh = mesh(kind, color_idx)
+	mi.material_override = PS2Mat.foliage
+	body.add_child(mi)
+	var cs := CollisionShape3D.new()
+	var tm: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+	tm.backface_collision = true
+	cs.shape = tm
+	body.add_child(cs)
+	body.rotation.y = rot_to_yaw(rot)
+	var d := def(kind)
+	if d.has("light"):
+		var li: Array = d["light"]
+		var light := OmniLight3D.new()
+		light.position = li[0]
+		light.light_color = li[1]
+		light.omni_range = li[2]
+		light.light_energy = 1.4
+		body.add_child(light)
+	if d.has("text") and text != "":
+		var tx: Array = d["text"]
+		var area: Vector2 = tx[2] if tx.size() > 2 else Vector2(1.0, 0.5)
+		var l := Label3D.new()
+		l.text = text
+		l.position = tx[0]
+		l.pixel_size = TEXT_PIXEL
+		l.width = area.x / TEXT_PIXEL
+		l.font_size = fit_font_size(text, area)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l.modulate = Color(0.12, 0.08, 0.04)
+		l.outline_size = 0
+		l.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		body.add_child(l)
+		var back := l.duplicate() as Label3D   # readable from both sides
+		back.position.z = -back.position.z
+		back.rotation.y = PI
+		body.add_child(back)
+	return body

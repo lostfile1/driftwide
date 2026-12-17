@@ -1,0 +1,1318 @@
+package main
+
+import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type tc struct {
+	t    *testing.T
+	conn net.Conn
+	r    *bufio.Reader
+	msgs chan M
+	id   int
+}
+
+func dial(t *testing.T, h *Hub, name string) *tc {
+	a, b := net.Pipe()
+	go h.serveConn(&fakeAddrConn{Conn: b})
+	c := &tc{t: t, conn: a, r: bufio.NewReader(a), msgs: make(chan M, 4096)}
+	hello := c.read()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	fp := sha256.Sum256(der)
+	nonce, _ := base64.StdEncoding.DecodeString(hello["nonce"].(string))
+	bits := int(hello["bits"].(float64))
+	var ctr uint64
+	for ; !powOK(nonce, fp[:], ctr, bits); ctr++ {
+	}
+	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr))
+	c.send(M{"t": "auth", "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": name, "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
+	w := c.read()
+	if w["t"] != "welcome" {
+		t.Fatalf("%s not welcomed: %v", name, w)
+	}
+	c.id = int(w["id"].(float64))
+	go func() {
+		for {
+			var hdr [4]byte
+			if _, err := c.r.Read(hdr[:1]); err != nil {
+				return
+			}
+			if _, err := readFull(c.r, hdr[1:]); err != nil {
+				return
+			}
+			b := make([]byte, binary.BigEndian.Uint32(hdr[:]))
+			if _, err := readFull(c.r, b); err != nil {
+				return
+			}
+			var m M
+			json.Unmarshal(b, &m)
+			c.msgs <- m
+		}
+	}()
+	return c
+}
+
+func readFull(r *bufio.Reader, b []byte) (int, error) {
+	n := 0
+	for n < len(b) {
+		k, err := r.Read(b[n:])
+		n += k
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+func (c *tc) read() M {
+	b, err := readFrame(c.r, MaxFrame)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var m M
+	json.Unmarshal(b, &m)
+	return m
+}
+
+func (c *tc) send(v any) {
+	b, _ := json.Marshal(v)
+	writeFrame(c.conn, b)
+}
+
+// wait for a message matching f
+func (c *tc) want(desc string, f func(M) bool) M {
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case m := <-c.msgs:
+			if f(m) {
+				return m
+			}
+		case <-deadline:
+			c.t.Fatalf("timed out waiting for %s", desc)
+		}
+	}
+}
+
+func (c *tc) wantChat(sub string) {
+	c.want("chat containing "+sub, func(m M) bool {
+		s, _ := m["text"].(string)
+		return m["t"] == "chat" && strings.Contains(s, sub)
+	})
+}
+
+type fakeAddrConn struct{ net.Conn }
+
+func (f *fakeAddrConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(10, 0, 0, byte(time.Now().UnixNano()%250+1)), Port: 1}
+}
+
+func TestBuildingAndPlots(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Owner")
+	guest := dial(t, h, "Guest")
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	owner.send(at)
+	guest.send(at)
+	time.Sleep(100 * time.Millisecond)
+
+	// owner claims the chunk
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed chunk 0, 0")
+	guest.want("claim update", func(m M) bool {
+		cl, _ := m["claim"].(map[string]any)
+		return m["t"] == "claim" && cl != nil && cl["can"] == false && strings.HasPrefix(fmt.Sprint(cl["owner"]), "Owner#")
+	})
+
+	// guest can't build on the plot
+	guest.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{17, 5, 17}, "k": 0, "r": 5, "col": 3, "n": 1})
+	guest.wantChat("someone else's plot")
+
+	// owner builds a sign with text and gets an undo nonce back
+	owner.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{17, 5, 17}, "k": 45, "r": 23, "col": 15, "tx": "Kai's Tiki Bar\x07", "n": 42})
+	pm := owner.want("own piece echo", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(42) })
+	piece := pm["piece"].(map[string]any)
+	if piece["tx"] != "Kai's Tiki Bar" || piece["r"] != float64(23) {
+		t.Fatalf("sign stored wrong: %v", piece)
+	}
+	id := piece["id"]
+
+	// bad rotation / colour rejected silently-or-noticed, nothing placed
+	owner.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{18, 5, 18}, "k": 0, "r": 24, "col": 0})
+	owner.wantChat("unknown piece")
+
+	// guest can't paint or remove it
+	guest.send(M{"t": "paint", "c": []int{0, 0}, "id": id, "col": 1})
+	guest.send(M{"t": "unbuild", "c": []int{0, 0}, "id": id})
+	guest.wantChat("belongs to someone else")
+
+	// trust the guest: now they can build, paint and remove here
+	owner.send(M{"t": "chat", "text": "/trust Guest"})
+	owner.wantChat("can now build")
+	guest.send(M{"t": "paint", "c": []int{0, 0}, "id": id, "col": 4})
+	guest.want("repaint", func(m M) bool { return m["t"] == "repaint" && m["col"] == float64(4) })
+
+	// paste 20 pieces in one batch
+	var batch []M
+	for i := 0; i < 20; i++ {
+		batch = append(batch, M{"c": []int{0, 0}, "p": []float64{float64(i), 5, 2}, "k": i % 47, "r": i % 24, "col": i % 16, "n": 100 + i})
+	}
+	guest.send(M{"t": "build_many", "pieces": batch})
+	got := 0
+	for got < 20 {
+		guest.want("pasted piece", func(m M) bool { return m["t"] == "piece" && m["by"] == float64(guest.id) })
+		got++
+	}
+
+	// untrust: blocked again
+	owner.send(M{"t": "chat", "text": "/untrust Guest"})
+	owner.wantChat("no longer build")
+	guest.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{20, 5, 20}, "k": 0, "r": 0, "col": 0})
+	guest.wantChat("someone else's plot")
+
+	// owner removes the sign; the guest sees it go
+	owner.send(M{"t": "unbuild", "c": []int{0, 0}, "id": id})
+	guest.want("unpiece", func(m M) bool { return m["t"] == "unpiece" && m["id"] == id })
+
+	h.mu.Lock()
+	n := len(h.store.Get(0, 0).Pieces)
+	ga := h.rec.Accounts[h.rec.byShort[findShort(h, "Guest")]]
+	h.mu.Unlock()
+	if n != 20 {
+		t.Fatalf("expected 20 pieces left, got %d", n)
+	}
+	if ga == nil || ga.Pieces != 20 {
+		t.Fatalf("guest piece count wrong: %+v", ga)
+	}
+	h.Flush()
+}
+
+func findShort(h *Hub, name string) string {
+	for fp, a := range h.rec.Accounts {
+		if a.Name == name {
+			return fp[:16]
+		}
+	}
+	return ""
+}
+
+func TestTerrainEditing(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Shaper")
+	guest := dial(t, h, "Visitor")
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	owner.send(at)
+	guest.send(at)
+	time.Sleep(100 * time.Millisecond)
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed")
+
+	// owner raises a vertex inside the plot and one on the shared edge with chunk (1,0)
+	owner.send(M{"t": "terrain", "v": [][]int{{5, 5, 250, 0}, {16, 4, -120, 4}}})
+	guest.want("relayed terrain", func(m M) bool {
+		v, _ := m["v"].([]any)
+		return m["t"] == "terrain" && len(v) == 2
+	})
+	h.mu.Lock()
+	a := h.store.Get(0, 0).Terrain
+	b := h.store.Get(1, 0).Terrain
+	h.mu.Unlock()
+	if a == nil || a.H[5*17+5] != 250 || a.H[4*17+16] != -120 || a.P[4*17+16] != 4 {
+		t.Fatalf("chunk (0,0) edit wrong: %+v", a)
+	}
+	if b == nil || b.H[4*17+0] != -120 || b.P[4*17+0] != 4 {
+		t.Fatal("shared edge vertex not written to neighbour chunk (1,0)")
+	}
+
+	// a fresh chunk request carries the edits
+	guest.send(M{"t": "chunks", "chunks": [][]int{{0, 0}}})
+	guest.want("chunk with terrain", func(m M) bool {
+		te, _ := m["te"].(map[string]any)
+		if m["t"] != "chunk" || te == nil {
+			return false
+		}
+		hs := te["h"].([]any)
+		return hs[5*17+5] == float64(250)
+	})
+
+	// the guest can't reshape the owner's plot: gets the true values back
+	guest.send(M{"t": "terrain", "v": [][]int{{5, 5, 900, 0}}})
+	guest.want("rejection with authoritative value", func(m M) bool {
+		v, _ := m["v"].([]any)
+		if m["t"] != "terrain" || len(v) != 1 {
+			return false
+		}
+		row := v[0].([]any)
+		return row[2] == float64(250)
+	})
+	guest.wantChat("someone else's plot")
+
+	// the guest CAN shape unclaimed land next door, but not out-of-range values or far away
+	guest.send(M{"t": "terrain", "v": [][]int{{20, 4, 300, 1}}})
+	owner.want("guest edit relayed", func(m M) bool { return m["t"] == "terrain" })
+	guest.send(M{"t": "terrain", "v": [][]int{{20, 6, 99999, 0}}})
+	guest.want("range rejection", func(m M) bool {
+		v, _ := m["v"].([]any)
+		return m["t"] == "terrain" && len(v) == 1 && v[0].([]any)[2] == float64(0)
+	})
+	guest.send(M{"t": "terrain", "v": [][]int{{16 * 40, 0, 100, 0}}})
+	guest.wantChat("Can't reshape")
+
+	// restoring everything to natural removes the edit layer on save
+	owner.send(M{"t": "terrain", "v": [][]int{{5, 5, 0, 0}, {16, 4, 0, 0}}})
+	guest.send(M{"t": "terrain", "v": [][]int{{20, 4, 0, 0}}})
+	time.Sleep(150 * time.Millisecond)
+	h.Flush()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.store.Get(0, 0).Terrain != nil || h.store.Get(1, 0).Terrain != nil {
+		t.Fatal("empty terrain edits should be dropped on save")
+	}
+}
+
+func TestNicknamesWithTags(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Kai")
+	b := dial(t, h, "Kai")
+	c := dial(t, h, "Mele")
+	h.mu.Lock()
+	pa, pb := h.players[a.id], h.players[b.id]
+	h.mu.Unlock()
+	if pa.name != "Kai#"+pa.fp[:6] || pb.name != "Kai#"+pb.fp[:6] || pa.name == pb.name {
+		t.Fatalf("display names wrong: %q %q", pa.name, pb.name)
+	}
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	for _, x := range []*tc{a, b, c} {
+		x.send(at)
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	// chat shows nickname#tag
+	a.send(M{"t": "chat", "text": "aloha"})
+	c.want("chat from Kai#tag", func(m M) bool { return m["t"] == "chat" && m["from"] == pa.name })
+
+	// a bare shared nickname is ambiguous; the tag resolves it
+	c.send(M{"t": "chat", "text": "/w Kai hi"})
+	c.wantChat("people are called Kai")
+	c.send(M{"t": "chat", "text": "/w Kai#" + pb.fp[:6] + " hi there"})
+	b.want("whisper", func(m M) bool { return m["t"] == "chat" && m["k"] == "whisper" && m["text"] == "hi there" })
+	c.send(M{"t": "chat", "text": "/w #" + pa.fp[:6] + " tag only"})
+	a.want("whisper by tag", func(m M) bool { return m["k"] == "whisper" && m["text"] == "tag only" })
+
+	// renaming keeps the tag; '#' can't be used to fake someone else's tag
+	b.send(M{"t": "chat", "text": "/name Kai#" + pa.fp[:6]})
+	b.wantChat("Nicknames are 2-16")
+	b.send(M{"t": "chat", "text": "/name Keoni"})
+	c.want("rename", func(m M) bool { return m["t"] == "rename" && m["name"] == "Keoni#"+pb.fp[:6] })
+	c.send(M{"t": "chat", "text": "/w Kai only one now"})
+	a.want("unambiguous whisper", func(m M) bool { return m["k"] == "whisper" && m["text"] == "only one now" })
+}
+
+func TestSpotsMapAndBackups(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.BackupDir = t.TempDir()
+	cfg.BackupKeep = 2
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.MaxSpotsPerPlayer = 2
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Guide")
+	b := dial(t, h, "Tourist")
+	a.send(M{"t": "state", "c": []int{1, 1}, "p": []float64{10, 4, 10}, "yaw": 0, "anim": 0})
+	b.send(M{"t": "state", "c": []int{-1, -1}, "p": []float64{5, 3, 5}, "yaw": 0, "anim": 0})
+	time.Sleep(80 * time.Millisecond)
+
+	// share a Spot: everyone gets the updated list
+	a.send(M{"t": "chat", "text": "/spot add Sunset Bar"})
+	sl := b.want("spots list", func(m M) bool {
+		l, _ := m["list"].([]any)
+		return m["t"] == "spots" && len(l) == 1
+	})
+	spot := sl["list"].([]any)[0].(map[string]any)
+	if spot["name"] != "Sunset Bar" || !strings.HasPrefix(fmt.Sprint(spot["owner"]), "Guide#") {
+		t.Fatalf("spot wrong: %v", spot)
+	}
+	// per-player limit
+	a.send(M{"t": "chat", "text": "/spot add Two"})
+	a.send(M{"t": "chat", "text": "/spot add Three"})
+	a.wantChat("this server's limit")
+
+	// travel takes the tourist there
+	b.send(M{"t": "travel", "id": spot["id"]})
+	tp := b.want("teleport", func(m M) bool { return m["t"] == "teleport" })
+	c := tp["c"].([]any)
+	if c[0] != float64(1) || c[1] != float64(1) {
+		t.Fatalf("travelled to the wrong place: %v", tp)
+	}
+	b.wantChat("Welcome to Sunset Bar")
+
+	// map: charted bitmap + plots
+	a.send(M{"t": "chat", "text": "/claim"})
+	a.wantChat("Claimed")
+	a.send(M{"t": "map_req", "c": []int{1, 1}})
+	mp := a.want("map", func(m M) bool { return m["t"] == "map" })
+	bits, _ := base64.StdEncoding.DecodeString(mp["charted"].(string))
+	n := 2*MapRadius + 1
+	isCharted := func(cx, cy int) bool {
+		k := (cy-1+MapRadius)*n + (cx - 1 + MapRadius)
+		return bits[k/8]&(1<<(k%8)) != 0
+	}
+	if !isCharted(0, 0) || !isCharted(1, 1) || isCharted(40, 40) {
+		t.Fatal("charted bitmap wrong")
+	}
+	plots := mp["plots"].([]any)
+	if len(plots) != 1 || plots[0].([]any)[2] != float64(1) {
+		t.Fatalf("plots wrong: %v", plots)
+	}
+
+	// backups: archive contains the world, old ones are pruned
+	var last string
+	for i := 0; i < 3; i++ {
+		p, err := h.Backup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = p
+		time.Sleep(1100 * time.Millisecond) // distinct timestamps
+	}
+	entries, _ := os.ReadDir(cfg.BackupDir)
+	kept := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tar.gz") {
+			kept++
+		}
+	}
+	if kept != 2 {
+		t.Fatalf("expected 2 backups kept, got %d", kept)
+	}
+	f, _ := os.Open(last)
+	zr, _ := gzip.NewReader(f)
+	tr := tar.NewReader(zr)
+	seen := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		seen[hdr.Name] = true
+	}
+	for _, want := range []string{"spots.json", "claims.json", "accounts.json", "world/explored.bin"} {
+		if !seen[want] {
+			t.Fatalf("backup missing %s (has %v)", want, seen)
+		}
+	}
+}
+
+func TestMaxPlayersCommand(t *testing.T) {
+	dir := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = filepath.Join(dir, "data")
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cfgPath = filepath.Join(dir, "server.json")
+	os.WriteFile(h.cfgPath, []byte(`{"server": {"name": "Test Isle", "max_players": 64}, "future_key": 1}`), 0o644)
+	admin := dial(t, h, "Boss")
+	other := dial(t, h, "Pal")
+	h.mu.Lock()
+	h.cfg.Admins = append(h.cfg.Admins, h.players[admin.id].fp)
+	h.applyRole(h.players[admin.id])
+	h.mu.Unlock()
+
+	other.send(M{"t": "chat", "text": "/maxplayers 2"})
+	other.wantChat("can't")
+	admin.send(M{"t": "chat", "text": "/maxplayers 2"})
+	other.want("limit broadcast", func(m M) bool { return m["t"] == "maxplayers" && m["n"] == float64(2) })
+	admin.send(M{"t": "chat", "text": "/who"})
+	admin.wantChat("2/2 online")
+
+	// a third player really tries to join and is turned away
+	ca, cb := net.Pipe()
+	go h.serveConn(&fakeAddrConn{Conn: cb})
+	third := &tc{t: t, conn: ca, r: bufio.NewReader(ca)}
+	hello := third.read()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	fp := sha256.Sum256(der)
+	nonce, _ := base64.StdEncoding.DecodeString(hello["nonce"].(string))
+	var ctr uint64
+	for ; !powOK(nonce, fp[:], ctr, int(hello["bits"].(float64))); ctr++ {
+	}
+	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr))
+	third.send(M{"t": "auth", "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": "Late", "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
+	resp := third.read()
+	if resp["t"] != "denied" || resp["reason"] != "server is full" {
+		t.Fatalf("third player should be refused, got %v", resp)
+	}
+	ca.Close()
+
+	// saved to the config file, other keys untouched
+	raw, _ := os.ReadFile(h.cfgPath)
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	sec, _ := m["server"].(map[string]any)
+	if sec == nil || sec["max_players"] != float64(2) || sec["name"] != "Test Isle" || m["future_key"] != float64(1) {
+		t.Fatalf("config not saved correctly: %s", raw)
+	}
+}
+
+func TestSetSpawn(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := dial(t, h, "Mayor")
+	h.mu.Lock()
+	ap := h.players[admin.id]
+	h.cfg.Admins = append(h.cfg.Admins, ap.fp)
+	h.applyRole(ap)
+	h.store.Open(3, 2) // somewhere charted away from the centre
+	ap.chunk, ap.pos = [2]int64{3, 2}, [3]float64{12, 7.5, 20}
+	h.mu.Unlock()
+
+	visitor := dial(t, h, "Visitor")
+	visitor.send(M{"t": "chat", "text": "/setspawn"})
+	visitor.wantChat("can't")
+
+	admin.send(M{"t": "chat", "text": "/setspawn"})
+	admin.wantChat("Spawn set here (chunk 3, 2)")
+
+	// /spawn now goes to the new point
+	visitor.send(M{"t": "chat", "text": "/spawn"})
+	tp := visitor.want("teleport to spawn", func(m M) bool { return m["t"] == "teleport" })
+	if c := tp["c"].([]any); c[0] != float64(3) || c[1] != float64(2) {
+		t.Fatalf("spawn teleport went to %v", tp["c"])
+	}
+
+	// a brand-new player starts there, and it survives a restart
+	h.Flush()
+	h2, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newbie := dial(t, h2, "Newbie")
+	_ = newbie
+	h2.mu.Lock()
+	p := h2.players[newbie.id]
+	got := p.chunk
+	h2.mu.Unlock()
+	if got != [2]int64{3, 2} {
+		t.Fatalf("new player spawned in chunk %v, want [3 2]", got)
+	}
+
+	// reset goes back to the spawn island
+	admin.send(M{"t": "chat", "text": "/setspawn reset"})
+	admin.wantChat("Spawn reset")
+	h.mu.Lock()
+	c, _ := h.spawnPoint()
+	h.mu.Unlock()
+	if c != spawnC {
+		t.Fatal("reset didn't restore the default spawn")
+	}
+}
+
+func TestPlotWelcome(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false // tests that need an admin set one explicitly
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Host")
+	guest := dial(t, h, "Guest")
+	for _, x := range []*tc{owner, guest} {
+		x.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0})
+	}
+	time.Sleep(80 * time.Millisecond)
+	guest.send(M{"t": "chat", "text": "/plot welcome hi"})
+	guest.wantChat("Stand on one of your plots")
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed")
+	owner.send(M{"t": "chat", "text": "/plot welcome Mind the coconuts!"})
+	owner.wantChat("Visitors to this plot will now see")
+	guest.want("claim update with welcome", func(m M) bool {
+		cl, _ := m["claim"].(map[string]any)
+		return m["t"] == "claim" && cl != nil && cl["welcome"] == "Mind the coconuts!"
+	})
+	// fresh chunk loads carry it too
+	guest.send(M{"t": "chunks", "chunks": [][]int{{0, 0}}})
+	guest.want("chunk with welcome", func(m M) bool {
+		cl, _ := m["claim"].(map[string]any)
+		return m["t"] == "chunk" && cl != nil && cl["welcome"] == "Mind the coconuts!"
+	})
+	// "all" and clearing
+	owner.send(M{"t": "chat", "text": "/plot welcome all Aloha"})
+	owner.wantChat("all 1 of your plots")
+	owner.send(M{"t": "chat", "text": "/plot welcome"})
+	owner.wantChat("Removed the welcome message")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rec.Claims["0,0"].Welcome != "" {
+		t.Fatal("welcome should be cleared")
+	}
+}
+
+func TestFirstPlayerBecomesAdmin(t *testing.T) {
+	dir := t.TempDir()
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = true
+	cfg.DataDir = filepath.Join(dir, "data")
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	permPath := filepath.Join(dir, "permissions.json")
+	os.WriteFile(permPath, []byte(`{"admins": [], "default_role": "member"}`), 0o644)
+	cfg.PermPath = permPath
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := dial(t, h, "Founder")
+	first.wantChat("you're its admin")
+	second := dial(t, h, "Friend")
+	second.send(M{"t": "chat", "text": "/maxplayers 5"})
+	second.wantChat("can't")
+	first.send(M{"t": "chat", "text": "/maxplayers 5"})
+	first.wantChat("Player limit set to 5")
+
+	h.mu.Lock()
+	fp := h.players[first.id].fp
+	h.mu.Unlock()
+	raw, _ := os.ReadFile(permPath)
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	admins, _ := m["admins"].([]any)
+	if len(admins) != 1 || admins[0] != fp || m["default_role"] != "member" {
+		t.Fatalf("admin not saved to permissions.json correctly: %s", raw)
+	}
+
+	// it happens once only: even with the admins list emptied, a restart doesn't hand out admin again
+	h.Flush()
+	cfg2 := cfg
+	cfg2.Admins = []string{}
+	h2, err := NewHub(cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := dial(t, h2, "Latecomer")
+	h2.mu.Lock()
+	isAdmin := h2.players[late.id].admin
+	h2.mu.Unlock()
+	if isAdmin {
+		t.Fatal("admin must only be auto-assigned once per world")
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.Roles["helper"] = []string{"@member", "mute"}
+	cfg.DefaultRole = "visitor"
+	cfg.fixRoles()
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boss := dial(t, h, "Boss")
+	h.mu.Lock()
+	h.cfg.Admins = []string{h.players[boss.id].fp}
+	h.applyRole(h.players[boss.id])
+	h.mu.Unlock()
+	boss.want("perms update", func(m M) bool { return m["t"] == "perms" && m["role"] == "admin" })
+
+	mod := dial(t, h, "Mod")
+	guest := dial(t, h, "Guest")
+	for _, c := range []*tc{boss, mod, guest} {
+		c.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{10, 5, 10}, "yaw": 0, "anim": 0})
+	}
+	time.Sleep(80 * time.Millisecond)
+
+	// visitors (this server's default) can talk but not build or reshape
+	guest.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{10, 5, 12}, "kind": 0, "rot": 0, "color": 0})
+	guest.wantChat("Your role (visitor) can't build")
+	guest.send(M{"t": "terrain", "v": [][]int64{{8, 8, 100, 0}}})
+	back := guest.want("terrain rollback", func(m M) bool { return m["t"] == "terrain" })
+	if v := back["v"].([]any)[0].([]any); v[2] != float64(0) {
+		t.Fatalf("terrain edit by a visitor wasn't rolled back: %v", v)
+	}
+	guest.send(M{"t": "chat", "text": "/claim"})
+	guest.wantChat("can't claim plots")
+	guest.send(M{"t": "chat", "text": "/perms"})
+	guest.wantChat("You're a visitor")
+
+	// only role holders can hand out roles, and only an admin can make moderators
+	guest.send(M{"t": "chat", "text": "/role Mod moderator"})
+	guest.wantChat("can't change roles")
+	boss.send(M{"t": "chat", "text": "/role Mod moderator"})
+	mod.want("mod perms", func(m M) bool { return m["t"] == "perms" && m["role"] == "moderator" })
+	boss.wantChat("is now a moderator")
+	boss.send(M{"t": "chat", "text": "/role Guest member"})
+	guest.want("member perms", func(m M) bool { return m["t"] == "perms" && m["role"] == "member" })
+	guest.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{10, 5, 12}, "kind": 0, "rot": 0, "color": 0})
+	guest.want("piece placed", func(m M) bool { return m["t"] == "piece" })
+
+	// moderators mute and kick members, but not admins, and can't ban by default
+	mod.send(M{"t": "chat", "text": "/mute Guest"})
+	mod.wantChat("Guest#")
+	guest.send(M{"t": "chat", "text": "hello?"})
+	guest.wantChat("You're muted")
+	mod.send(M{"t": "chat", "text": "/unmute Guest"})
+	guest.wantChat("You can talk again")
+	mod.send(M{"t": "chat", "text": "/kick Boss"})
+	mod.wantChat("You can't kick")
+	mod.send(M{"t": "chat", "text": "/ban Guest"})
+	mod.wantChat("Your role (moderator) can't ban")
+	mod.send(M{"t": "chat", "text": "/role Guest visitor"})
+	mod.wantChat("can't change roles")
+	boss.send(M{"t": "chat", "text": "/kick Boss"})
+	boss.wantChat("You can't kick")
+
+	// roles survive a restart (stored with the account)
+	h.Flush()
+	h2, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2.mu.Lock()
+	var modFP string
+	for fp, a := range h2.rec.Accounts {
+		if a.Name == "Mod" {
+			modFP = fp
+		}
+	}
+	role := h2.roleOf(modFP, h2.rec.Accounts[modFP])
+	h2.mu.Unlock()
+	if role != "moderator" {
+		t.Fatalf("role after restart = %q, want moderator", role)
+	}
+	if got := h2.cfg.rolePerms("helper"); !got["build"] || !got["mute"] || got["kick"] {
+		t.Fatalf("role includes not expanded: %v", got)
+	}
+}
+
+func TestChatPrefixes(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.Roles["vip"] = []string{"@member"}
+	cfg.RolePrefixes["vip"] = RoleTag{Tag: "[V.I.P]", Color: "#ffd700"}
+	cfg.RolePrefixes["member"] = RoleTag{Tag: ""} // no prefix for plain members
+	cfg.fixRoles()
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Ana")
+	b := dial(t, h, "Ben")
+	for _, c := range []*tc{a, b} {
+		c.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{10, 5, 10}, "yaw": 0, "anim": 0})
+	}
+	time.Sleep(80 * time.Millisecond)
+	a.send(M{"t": "chat", "text": "hi"})
+	m := b.want("say", func(m M) bool { return m["k"] == "say" })
+	if _, has := m["pre"]; has {
+		t.Fatalf("member with empty tag got a prefix: %v", m)
+	}
+	h.mu.Lock()
+	h.cfg.Admins = []string{h.players[b.id].fp}
+	h.applyRole(h.players[b.id])
+	h.mu.Unlock()
+	a.want("role broadcast", func(m M) bool { return m["t"] == "role" && m["pre"] == "Admin" })
+	b.send(M{"t": "chat", "text": "/role Ana vip"})
+	b.wantChat("is now a vip")
+	a.send(M{"t": "chat", "text": "/shout look"})
+	m = b.want("shout", func(m M) bool { return m["k"] == "shout" })
+	if m["pre"] != "V.I.P" || m["pc"] != "#ffd700" {
+		t.Fatalf("vip prefix = %v %v, want V.I.P #ffd700 (brackets stripped)", m["pre"], m["pc"])
+	}
+	a.send(M{"t": "chat", "text": "/who"})
+	a.wantChat("[Admin] Ben#")
+}
+
+func TestSpotGo(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Guide")
+	b := dial(t, h, "Tourist")
+	h.mu.Lock()
+	ap := h.players[a.id]
+	h.store.Open(2, 3)
+	ap.chunk, ap.pos = [2]int64{2, 3}, [3]float64{8, 6, 9}
+	h.mu.Unlock()
+	a.send(M{"t": "chat", "text": "/spot add Sunset Bar"})
+	b.want("spots list", func(m M) bool { return m["t"] == "spots" })
+	a.send(M{"t": "chat", "text": "/spot add Sunrise Point"})
+	b.want("spots list", func(m M) bool { return m["t"] == "spots" })
+
+	b.send(M{"t": "chat", "text": "/spot go sun"})
+	b.wantChat("Which one? Sunrise Point, Sunset Bar")
+	b.send(M{"t": "chat", "text": "/spot go sunset"})
+	tp := b.want("teleport", func(m M) bool { return m["t"] == "teleport" })
+	if c := tp["c"].([]any); c[0] != float64(2) || c[1] != float64(3) {
+		t.Fatalf("went to %v, want chunk 2,3", tp["c"])
+	}
+	b.wantChat("Welcome to Sunset Bar")
+	b.send(M{"t": "chat", "text": "/spot go Atlantis"})
+	b.wantChat("No Spot called Atlantis")
+}
+
+func TestGroundSpeedWithoutFlight(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.Roles["walker"] = []string{"@visitor"}
+	cfg.DefaultRole = "walker"
+	cfg.fixRoles()
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := dial(t, h, "Walker")
+	f := dial(t, h, "Flyer")
+	h.mu.Lock()
+	for _, p := range h.players {
+		p.graceUntil = time.Time{}
+		p.chunk, p.pos, p.moved = [2]int64{0, 0}, [3]float64{4, 5, 4}, time.Now().Add(-time.Second)
+	}
+	h.rec.Accounts[h.players[f.id].fp].Role = "member"
+	h.applyRole(h.players[f.id])
+	h.mu.Unlock()
+	// 20 m in about a second: fine when flying, too fast on foot
+	w.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{24, 5, 4}, "yaw": 0, "anim": 0})
+	w.want("pulled back", func(m M) bool { return m["t"] == "teleport" })
+	f.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{24, 5, 4}, "yaw": 0, "anim": 0})
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	got := h.players[f.id].pos[0]
+	h.mu.Unlock()
+	if got != 24 {
+		t.Fatalf("flyer was pulled back (x=%v)", got)
+	}
+}
+
+func TestInviteAndLAN(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.Listen = ":7777"
+	cfg.ServerName = "Coral Bay & Co"
+	cfg.PublicAddress = "isle.example.org"
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a real certificate, as the server makes one
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "driftwide"}, NotAfter: time.Now().Add(time.Hour)}
+	der, _ := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	h.certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	sum := sha256.Sum256(der)
+	want := hex.EncodeToString(sum[:])[:32]
+	if got := certFingerprint(h.certPEM); got != want {
+		t.Fatalf("fingerprint %s, want %s", got, want)
+	}
+	codes := h.inviteCodes()
+	if len(codes) == 0 || codes[0] != "driftwide://isle.example.org:7777/"+want+"?n=Coral+Bay+%26+Co" {
+		t.Fatalf("invite codes: %v", codes)
+	}
+	if withPort("::1", "7777") != "[::1]:7777" || withPort("a.b:9000", "7777") != "a.b:9000" {
+		t.Fatal("withPort")
+	}
+
+	// the welcome carries what the game needs to build an invite
+	c := dial(t, h, "Host")
+	_ = c
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go h.lanServe(pc)
+	cl, err := net.Dial("udp", pc.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	// too small a request gets no answer (no amplification)
+	cl.Write([]byte(lanMagic))
+	cl.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	buf := make([]byte, 600)
+	if _, err := cl.Read(buf); err == nil {
+		t.Fatal("answered an undersized request")
+	}
+	req := make([]byte, lanMinRequest)
+	copy(req, lanMagic)
+	cl.Write(req)
+	cl.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, err := cl.Read(buf)
+	if err != nil {
+		t.Fatalf("no LAN answer: %v", err)
+	}
+	var m M
+	json.Unmarshal(buf[:n], &m)
+	if m["t"] != "dw_lan" || m["name"] != "Coral Bay & Co" || m["players"] != float64(1) || m["fp"] != want || m["port"] != float64(7777) {
+		t.Fatalf("LAN answer: %s", buf[:n])
+	}
+	if n > lanMinRequest*7 {
+		t.Fatalf("answer is %d bytes", n)
+	}
+	if isLocalNet(net.ParseIP("8.8.8.8")) || !isLocalNet(net.ParseIP("192.168.1.20")) || !isLocalNet(net.ParseIP("100.101.1.2")) || isLocalNet(net.ParseIP("100.128.0.1")) {
+		t.Fatal("isLocalNet")
+	}
+}
+
+func TestPlotSettings(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Owner")
+	friend := dial(t, h, "Friend")
+	visitor := dial(t, h, "Visitor")
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	for _, c := range []*tc{owner, friend, visitor} {
+		c.send(at)
+	}
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	h.players[owner.id].chatBucket = NewBucket(100, 100) // this test sends many commands quickly
+	h.mu.Unlock()
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed chunk 0, 0")
+	owner.send(M{"t": "chat", "text": "/trust Friend"})
+	owner.wantChat("can now build")
+	build := func(c *tc, x float64, n int) {
+		c.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{x + 10, 5, 18}, "k": 0, "r": 0, "col": 0, "n": n})
+	}
+
+	// everyone may build: the visitor's piece goes in, but they can't remove the owner's
+	owner.send(M{"t": "chat", "text": "/plot set build everyone"})
+	owner.wantChat("This plot: build: everyone")
+	build(visitor, 3, 1)
+	visitor.want("visitor piece", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(1) })
+	build(owner, 5, 2)
+	op := owner.want("owner piece", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(2) })
+	visitor.send(M{"t": "unbuild", "c": []int{0, 0}, "id": op["piece"].(map[string]any)["id"]})
+	visitor.wantChat("belongs to someone else")
+
+	// owner only: even trusted friends are out
+	owner.send(M{"t": "chat", "text": "/plot set build owner"})
+	owner.wantChat("build: owner only")
+	build(friend, 7, 3)
+	friend.wantChat("someone else's plot")
+
+	// terrain is separate: friends may build again, but nobody else reshapes
+	owner.send(M{"t": "chat", "text": "/plot set build friends"})
+	owner.wantChat("owner and friends")
+	owner.send(M{"t": "chat", "text": "/plot set terrain owner"})
+	owner.wantChat("terrain: owner only")
+	friend.send(M{"t": "terrain", "v": [][]int64{{8, 8, 100, 0}}})
+	friend.wantChat("someone else's plot")
+	build(friend, 9, 4)
+	friend.want("friend piece", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(4) })
+
+	// name, time, radio reach visitors in the claim info
+	owner.send(M{"t": "chat", "text": "/plot set name Kai's Tiki Bar"})
+	owner.wantChat("name set")
+	owner.send(M{"t": "chat", "text": "/plot set time sunset"})
+	owner.wantChat("time of day: sunset")
+	owner.send(M{"t": "chat", "text": "/plot set radio http://192.168.1.1/admin"})
+	owner.wantChat("not a local address")
+	owner.send(M{"t": "chat", "text": "/plot set radio ftp://radio.example.org/live"})
+	owner.wantChat("full http://")
+	owner.send(M{"t": "chat", "text": "/plot set radio https://radio.example.org/live.mp3"})
+	visitor.want("claim with radio", func(m M) bool {
+		cl, _ := m["claim"].(map[string]any)
+		return m["t"] == "claim" && cl != nil && cl["radio"] == "https://radio.example.org/live.mp3" &&
+			cl["name"] == "Kai's Tiki Bar" && cl["time"] == "sunset" && cl["can"] == false && cl["can_t"] == false
+	})
+	visitor.send(M{"t": "chat", "text": "/plot set radio off"})
+	visitor.wantChat("Stand on one of your plots")
+
+	// "all" changes every plot you own
+	owner.send(M{"t": "state", "c": []int{1, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(50 * time.Millisecond)
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed chunk 1, 0")
+	owner.send(M{"t": "chat", "text": "/plot set all radio off"})
+	owner.wantChat("All 2 of your plots: radio off")
+	h.mu.Lock()
+	r := h.rec.Claims["0,0"].Radio
+	h.mu.Unlock()
+	if r != "" {
+		t.Fatalf("radio still %q", r)
+	}
+	owner.send(M{"t": "chat", "text": "/plot set"})
+	owner.wantChat("Plot settings")
+}
+
+func TestWorldGenSettings(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.WorldGen = WorldGen{Terrain: "Flat", Hills: 99, FlatHeight: 5, Rivers: false, Plants: 0, Landmarks: false}
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a new world takes the config (cleaned up) and tells the game
+	if g := h.gen(); g.Terrain != "flat" || g.Hills != 3 || g.FlatHeight != 5 || g.Plants != 0 || g.Rivers || g.Landmarks {
+		t.Fatalf("new world gen = %+v", g)
+	}
+	a := dial(t, h, "Builder")
+	_ = a
+	h.Flush()
+
+	// restarting with different settings keeps the world's own
+	cfg2 := cfg
+	cfg2.WorldGen = DefaultWorldGen()
+	h2, err := NewHub(cfg2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := h2.gen(); g.Terrain != "flat" || g.Plants != 0 {
+		t.Fatalf("existing world changed its generation: %+v", g)
+	}
+
+	// a world made before these settings existed counts as normal
+	h2.rec.Meta.Gen = nil
+	h2.rec.dirty = true
+	h2.Flush()
+	h3, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := h3.gen(); g != DefaultWorldGen() {
+		t.Fatalf("old world should be normal, got %+v", g)
+	}
+}
+
+func TestConfigFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.json")
+
+	// a fresh start writes both files with defaults
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PermPath != filepath.Join(dir, "permissions.json") || cfg.DefaultRole != "member" {
+		t.Fatalf("defaults: %q %q", cfg.PermPath, cfg.DefaultRole)
+	}
+	raw, _ := os.ReadFile(path)
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	for _, k := range []string{"server", "world", "players", "building", "avatars", "backups", "advanced"} {
+		if _, ok := m[k]; !ok {
+			t.Fatalf("server.json has no %q section: %s", k, raw)
+		}
+	}
+	for _, k := range []string{"admins", "roles", "server_name", "limits"} {
+		if _, ok := m[k]; ok {
+			t.Fatalf("server.json still has %q", k)
+		}
+	}
+	if _, err := os.Stat(cfg.PermPath); err != nil {
+		t.Fatal("permissions.json not created")
+	}
+
+	// edits in both files are read back; a roles table replaces the defaults
+	os.WriteFile(path, []byte(`{"server": {"name": "Coral Bay", "max_players": 9}, "players": {"allow_flight": false},
+		"world": {"generation": {"terrain": "flat", "plants": 0}}, "advanced": {"pow_base_bits": 10}}`), 0o644)
+	os.WriteFile(cfg.PermPath, []byte(`{"admins": ["abcdef0123456789"], "default_role": "guest",
+		"roles": {"guest": ["chat", "travel"], "admin": ["*"]}}`), 0o644)
+	cfg, err = LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerName != "Coral Bay" || cfg.MaxPlayers != 9 || cfg.Limits.AllowFlight || cfg.WorldGen.Terrain != "flat" ||
+		cfg.PowBaseBits != 10 || cfg.MOTD != DefaultConfig().MOTD || cfg.Limits.ViewRadius != 5 {
+		t.Fatalf("server.json not read right: %+v", cfg)
+	}
+	if !cfg.isAdmin("abcdef0123456789ffff") || cfg.DefaultRole != "guest" || cfg.Roles["member"] != nil || len(cfg.Roles) != 2 {
+		t.Fatalf("permissions.json not read right: %+v", cfg.Permissions)
+	}
+	if cfg.prefixFor("admin").Tag != "Admin" || cfg.prefixFor("guest").Tag != "Guest" {
+		t.Fatal("a role without a tag shows its own name")
+	}
+	// that older-style file (plain permission lists) was rewritten with tags in each role
+	if b, _ := os.ReadFile(cfg.PermPath + ".old"); len(b) == 0 {
+		t.Fatal("older permissions.json wasn't kept as .old")
+	}
+	raw, _ = os.ReadFile(cfg.PermPath)
+	if !strings.Contains(string(raw), `"permissions": [`) {
+		t.Fatalf("permissions.json not rewritten in the new layout: %s", raw)
+	}
+
+	// an old single-level server.json is converted, keeping its settings
+	old := `{"server_name": "Old Isle", "max_players": 12, "admins": ["1111222233334444"], "default_role": "visitor",
+		"roles": {"visitor": ["chat"], "member": ["@visitor", "build"], "admin": ["*"]}, "limits": {"build_reach": 7, "piece_types": 3},
+		"backup_keep": 2, "world_gen": {"terrain": "islands"}}`
+	dir2 := t.TempDir()
+	path2 := filepath.Join(dir2, "server.json")
+	os.WriteFile(path2, []byte(old), 0o644)
+	cfg, err = LoadConfig(path2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerName != "Old Isle" || cfg.MaxPlayers != 12 || cfg.Limits.BuildReach != 7 || cfg.BackupKeep != 2 ||
+		cfg.WorldGen.Terrain != "islands" || cfg.Limits.PieceTypes != DefaultConfig().Limits.PieceTypes {
+		t.Fatalf("old settings lost: %+v", cfg)
+	}
+	if !cfg.isAdmin("1111222233334444aaaa") || cfg.DefaultRole != "visitor" || len(cfg.Roles) != 3 {
+		t.Fatalf("old permissions lost: %+v", cfg.Permissions)
+	}
+	if b, _ := os.ReadFile(path2 + ".old"); string(b) != old {
+		t.Fatal("original not kept as server.json.old")
+	}
+	raw, _ = os.ReadFile(path2)
+	m = map[string]any{}
+	json.Unmarshal(raw, &m)
+	if _, ok := m["server_name"]; ok || m["server"] == nil {
+		t.Fatalf("not converted: %s", raw)
+	}
+	// and loading the converted files again gives the same result
+	again, err := LoadConfig(path2)
+	if err != nil || again.ServerName != "Old Isle" || again.DefaultRole != "visitor" || again.Limits.BuildReach != 7 {
+		t.Fatalf("converted files don't load the same: %v %+v", err, again)
+	}
+}
+
+func TestRenamedRoleKeepsPlayersAndTag(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.json")
+	if _, err := LoadConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	// the owner renames "moderator" to "staff" and gives it a new tag
+	os.WriteFile(filepath.Join(dir, "permissions.json"), []byte(`{"default_role": "member", "roles": {
+		"visitor": {"permissions": ["chat", "travel"]},
+		"member": {"tag": "", "permissions": ["@visitor", "build"]},
+		"staff": {"tag": "Staff", "color": "#ff00aa", "permissions": ["@member", "kick"], "old_names": ["Moderator"]},
+		"admin": {"tag": "Boss", "permissions": ["*"]}}}`), 0o644)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = filepath.Join(dir, "data")
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.FirstPlayerAdmin = false
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a player who was a moderator before the rename
+	h.rec.Accounts["ab"] = &Account{Name: "Kai", Role: "moderator"}
+	h.rec.Accounts["cd"] = &Account{Name: "Lee", Role: "gone"}
+	if r := h.roleOf("ab", h.rec.Accounts["ab"]); r != "staff" {
+		t.Fatalf("renamed role: got %q", r)
+	}
+	if r := h.roleOf("cd", h.rec.Accounts["cd"]); r != "member" {
+		t.Fatalf("missing role should fall back to the default, got %q", r)
+	}
+	h.applyRoleRenames()
+	if h.rec.Accounts["ab"].Role != "staff" || h.rec.Accounts["cd"].Role != "gone" {
+		t.Fatalf("accounts after renames: %q %q", h.rec.Accounts["ab"].Role, h.rec.Accounts["cd"].Role)
+	}
+	if tg := cfg.prefixFor("staff"); tg.Tag != "Staff" || tg.Color != "#ff00aa" {
+		t.Fatalf("staff tag = %+v", tg)
+	}
+	if cfg.prefixFor("member").Tag != "" || cfg.prefixFor("admin").Tag != "Boss" || cfg.prefixFor("visitor").Tag != "Visitor" {
+		t.Fatal("tags: empty hides, set shows, missing shows the name")
+	}
+	// written back the same way it was read
+	out := toPermFile(cfg.Permissions)
+	if r := out.Roles["staff"]; r.Tag == nil || *r.Tag != "Staff" || len(r.OldNames) != 1 || r.OldNames[0] != "moderator" {
+		t.Fatalf("staff role written as %+v", r)
+	}
+}
+
+func TestTimeAndWeatherCommands(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boss := dial(t, h, "Boss")
+	pal := dial(t, h, "Pal")
+	h.mu.Lock()
+	h.cfg.Admins = []string{h.players[boss.id].fp}
+	h.applyRole(h.players[boss.id])
+	h.players[boss.id].chatBucket = NewBucket(100, 100)
+	h.mu.Unlock()
+
+	for in, want := range map[string]float64{"14:30": 14.5, "2pm": 14, "12am": 0, "7:15am": 7.25, "noon": 12, "midnight": 0} {
+		if got, ok := parseHour(in); !ok || math.Abs(got-want) > 1e-9 {
+			t.Fatalf("parseHour(%q) = %v %v", in, got, ok)
+		}
+	}
+	if _, ok := parseHour("25:00"); ok {
+		t.Fatal("25:00 accepted")
+	}
+
+	// members can look but not change
+	pal.send(M{"t": "chat", "text": "/time set noon"})
+	pal.wantChat("can't change the time")
+	pal.send(M{"t": "chat", "text": "/weather rain"})
+	pal.wantChat("can't change the weather")
+
+	before := h.worldTime()
+	boss.send(M{"t": "chat", "text": "/time set sunset"})
+	c := pal.want("clock update", func(m M) bool { return m["t"] == "clock" })
+	if c["time"].(float64) < before {
+		t.Fatal("setting the time must never move the clock backwards")
+	}
+	pal.wantChat("set the time to 18:18")
+	h.mu.Lock()
+	hr := h.hourNow()
+	h.mu.Unlock()
+	if math.Abs(hr-18.3) > 0.05 {
+		t.Fatalf("hour after /time set sunset = %v", hr)
+	}
+
+	// freezing holds the clock; unfreezing carries on from the same moment
+	boss.send(M{"t": "chat", "text": "/time freeze"})
+	f := pal.want("frozen clock", func(m M) bool { return m["t"] == "clock" && m["frozen"] == true })
+	time.Sleep(300 * time.Millisecond)
+	h.mu.Lock()
+	still := h.worldTime()
+	h.mu.Unlock()
+	if still != f["time"].(float64) {
+		t.Fatal("time moved while frozen")
+	}
+	boss.send(M{"t": "chat", "text": "/time 2pm"})
+	pal.want("set while frozen", func(m M) bool { return m["t"] == "clock" && m["frozen"] == true })
+	boss.send(M{"t": "chat", "text": "/time unfreeze"})
+	u := pal.want("running clock", func(m M) bool { return m["t"] == "clock" && m["frozen"] == false })
+	h.mu.Lock()
+	hr = h.hourNow()
+	h.mu.Unlock()
+	if math.Abs(hr-14) > 0.05 || u["time"].(float64) < f["time"].(float64) {
+		t.Fatalf("after unfreeze: hour %v", hr)
+	}
+
+	// weather override reaches everyone, and survives a restart
+	boss.send(M{"t": "chat", "text": "/weather rain"})
+	pal.want("rain", func(m M) bool { return m["t"] == "clock" && m["weather"] == "rain" })
+	pal.wantChat("made it rain")
+	pal.send(M{"t": "chat", "text": "/weather"})
+	pal.wantChat("always rain")
+	h.Flush()
+	h2, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h2.rec.Meta.Weather != "rain" || math.Abs(h2.hourNow()-14) > 0.05 {
+		t.Fatalf("not kept over a restart: weather %q hour %v", h2.rec.Meta.Weather, h2.hourNow())
+	}
+	boss.send(M{"t": "chat", "text": "/weather auto"})
+	pal.want("auto", func(m M) bool { return m["t"] == "clock" && m["weather"] == "" })
+}
