@@ -38,6 +38,7 @@ type fileWorld struct {
 	MinFreeMB       int64    `json:"min_free_mb"`
 	MaxRadiusChunks int64    `json:"max_radius_chunks"`
 	DayLengthMin    float64  `json:"day_length_min"`
+	Critters        bool     `json:"critters"` // birds, fish, shells, flowers to collect (can change any time)
 	Generation      WorldGen `json:"generation"`
 }
 
@@ -86,6 +87,9 @@ type fileAdvanced struct {
 	InterestRadius int     `json:"interest_radius_chunks"`
 	ViewRadius     int     `json:"view_radius_chunks"`
 	MaxSpeed       float64 `json:"max_speed"`
+	ChartedCacheMB int64   `json:"charted_cache_mb"`
+	StatsLogSec    int     `json:"stats_log_sec"`
+	HistoryDays    int     `json:"history_days"`
 }
 
 type fileConfig struct {
@@ -105,7 +109,7 @@ func toFile(c Config) fileConfig {
 		Server: fileServer{Name: c.ServerName, MOTD: c.MOTD, Listen: c.Listen, PublicAddress: c.PublicAddress,
 			LANDiscovery: c.LANDiscovery, MaxPlayers: c.MaxPlayers},
 		World: fileWorld{Seed: c.Seed, MaxStorageMB: c.MaxStorageMB, MinFreeMB: c.MinFreeMB,
-			MaxRadiusChunks: c.MaxRadiusChunks, DayLengthMin: c.DayLengthMin, Generation: c.WorldGen},
+			MaxRadiusChunks: c.MaxRadiusChunks, DayLengthMin: c.DayLengthMin, Critters: c.Critters, Generation: c.WorldGen},
 		Players: filePlayers{AllowFlight: l.AllowFlight, AllowPlotRadio: c.AllowPlotRadio, MaxPlots: c.MaxClaimsPerPlayer,
 			MaxPieces: c.MaxPiecesPerPlayer, MaxSpots: c.MaxSpotsPerPlayer, ChatRadius: l.SayRadius},
 		Building: fileBuilding{MaxPiecesPerChunk: l.MaxPiecesPerChunk, BuildReach: l.BuildReach, TerrainReach: l.TerrainReach,
@@ -116,7 +120,8 @@ func toFile(c Config) fileConfig {
 		PermissionsFile: c.PermissionsFile,
 		Advanced: fileAdvanced{DataDir: c.DataDir, TLS: c.TLS, TLSCertFile: c.TLSCertFile, TLSKeyFile: c.TLSKeyFile,
 			PowBaseBits: c.PowBaseBits, PowMaxBits: c.PowMaxBits, AuthTimeoutSec: c.AuthTimeoutSec,
-			MaxConnsPerIP: c.MaxConnsPerIP, InterestRadius: c.InterestRadius, ViewRadius: l.ViewRadius, MaxSpeed: l.MaxSpeed},
+			MaxConnsPerIP: c.MaxConnsPerIP, InterestRadius: c.InterestRadius, ViewRadius: l.ViewRadius, MaxSpeed: l.MaxSpeed,
+			ChartedCacheMB: c.ChartedCacheMB, StatsLogSec: c.StatsLogSec, HistoryDays: c.HistoryDays},
 	}
 }
 
@@ -128,6 +133,7 @@ func (f fileConfig) apply(c *Config) {
 	c.LANDiscovery, c.MaxPlayers = f.Server.LANDiscovery, f.Server.MaxPlayers
 	c.Seed, c.MaxStorageMB, c.MinFreeMB = f.World.Seed, f.World.MaxStorageMB, f.World.MinFreeMB
 	c.MaxRadiusChunks, c.DayLengthMin, c.WorldGen = f.World.MaxRadiusChunks, f.World.DayLengthMin, f.World.Generation
+	c.Critters = f.World.Critters
 	c.Limits.AllowFlight, c.AllowPlotRadio = f.Players.AllowFlight, f.Players.AllowPlotRadio
 	c.MaxClaimsPerPlayer, c.MaxPiecesPerPlayer, c.MaxSpotsPerPlayer = f.Players.MaxPlots, f.Players.MaxPieces, f.Players.MaxSpots
 	c.Limits.SayRadius = f.Players.ChatRadius
@@ -145,6 +151,7 @@ func (f fileConfig) apply(c *Config) {
 	c.DataDir, c.TLS, c.TLSCertFile, c.TLSKeyFile = v.DataDir, v.TLS, v.TLSCertFile, v.TLSKeyFile
 	c.PowBaseBits, c.PowMaxBits, c.AuthTimeoutSec = v.PowBaseBits, v.PowMaxBits, v.AuthTimeoutSec
 	c.MaxConnsPerIP, c.InterestRadius, c.Limits.ViewRadius, c.Limits.MaxSpeed = v.MaxConnsPerIP, v.InterestRadius, v.ViewRadius, v.MaxSpeed
+	c.ChartedCacheMB, c.StatsLogSec, c.HistoryDays = v.ChartedCacheMB, v.StatsLogSec, v.HistoryDays
 }
 
 // isLegacy: the old single-level layout has top-level keys like
@@ -247,6 +254,9 @@ func (cfg *Config) normalise() {
 	}
 	if cfg.InterestRadius < cfg.Limits.ViewRadius {
 		cfg.InterestRadius = cfg.Limits.ViewRadius
+	}
+	if cfg.ChartedCacheMB < 1 {
+		cfg.ChartedCacheMB = 1
 	}
 	if cfg.Mode != "allowlist" {
 		cfg.Mode = "open"

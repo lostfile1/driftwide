@@ -74,23 +74,42 @@ func powOK(nonce, fp []byte, counter uint64, difficulty int) bool {
 	return leadingZeroBits(h[:]) >= difficulty
 }
 
-// The client signs SHA256("DW1" || nonce || fp || counter_le64) with
-// RSASSA-PKCS1-v1_5 (what Godot's Crypto.sign produces).
-func authDigest(nonce, fp []byte, counter uint64) []byte {
+// The client signs
+//
+//	SHA256("DW2" || nonce || fp || counter_le64 || serverID)
+//
+// with RSASSA-PKCS1-v1_5 (what Godot's Crypto.sign produces). serverID is
+// the SHA-256 of this server's certificate (DER), which the client has
+// already verified over TLS (pinned, or checked against an invite code).
+// Binding it in means a signature made for one server is worthless on any
+// other: a dishonest server can't relay your login to a third server.
+func authDigest(nonce, fp []byte, counter uint64, serverID []byte) []byte {
 	var cb [8]byte
 	binary.LittleEndian.PutUint64(cb[:], counter)
 	h := sha256.New()
-	h.Write([]byte("DW1"))
+	h.Write([]byte("DW2"))
 	h.Write(nonce)
 	h.Write(fp)
 	h.Write(cb[:])
+	h.Write(serverID)
 	return h.Sum(nil)
 }
 
-func verifyAuth(pub *rsa.PublicKey, nonce, fp []byte, counter uint64, sigB64 string) error {
+func verifyAuth(pub *rsa.PublicKey, nonce, fp []byte, counter uint64, serverID []byte, sigB64 string) error {
 	sig, err := base64.StdEncoding.DecodeString(sigB64)
 	if err != nil {
 		return errors.New("bad signature encoding")
 	}
-	return rsa.VerifyPKCS1v15(pub, crypto.SHA256, authDigest(nonce, fp, counter), sig)
+	return rsa.VerifyPKCS1v15(pub, crypto.SHA256, authDigest(nonce, fp, counter, serverID), sig)
+}
+
+// serverIDOf is the SHA-256 of a PEM certificate's DER bytes (empty without
+// a certificate, i.e. with encryption turned off).
+func serverIDOf(certPEM string) []byte {
+	b, _ := pem.Decode([]byte(certPEM))
+	if b == nil {
+		return nil
+	}
+	sum := sha256.Sum256(b.Bytes)
+	return sum[:]
 }

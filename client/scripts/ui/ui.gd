@@ -17,6 +17,8 @@ signal quit_pressed
 signal invite_pressed
 signal local_pressed(player_name: String, avatar_path: String)
 signal reconnect_pressed
+signal export_key(path: String)
+signal import_key(path: String)
 signal menu_command(text: String)      # a chat command from a menu button
 signal travel_spot(id: int)
 signal remove_server(address: String)
@@ -41,10 +43,13 @@ var _stamina: ProgressBar
 var _stamina_box: Control
 var _build_label: Label
 var _toast: Label
+var _use_hint: Label
 var _toast_t := 0.0
 var _panels := {}
 var _players_text: RichTextLabel
 var _journal_text: RichTextLabel
+var _journal_landmarks := ""
+var _journal_collection := ""
 var _file_dialog: FileDialog
 var _uncharted_label: Label
 var _forget: Button
@@ -52,6 +57,7 @@ var _saved_box: VBoxContainer
 var _lan_box: VBoxContainer
 var _invite_note: Label
 var _reconnect: Button
+var _key_dialog: FileDialog
 var _perf: Label
 var perf_visible: bool:
 	get:
@@ -255,7 +261,39 @@ func _build_title() -> void:
 	var copy := Button.new()
 	copy.text = "Copy my key fingerprint"
 	copy.pressed.connect(func() -> void: DisplayServer.clipboard_set(_fp_label.get_meta("fp", "")))
+	# your key is your identity on every server: let people back it up and move it
+	var keys := HBoxContainer.new()
+	keys.add_theme_constant_override("separation", 8)
+	var save_key := Button.new()
+	save_key.text = "Save my key..."
+	save_key.tooltip_text = "Back up your identity, or move it to another computer.\nAnyone with this file can play as you: keep it private."
+	var load_key := Button.new()
+	load_key.text = "Use a saved key..."
+	load_key.tooltip_text = "Become the identity in a saved key file (your current key is backed up first)."
+	keys.add_child(save_key)
+	keys.add_child(load_key)
+	_key_dialog = FileDialog.new()
+	_key_dialog.access = FileDialog.ACCESS_FILESYSTEM
+	_key_dialog.filters = PackedStringArray(["*.pem ; Driftwide key"])
+	_key_dialog.size = Vector2i(760, 480)
+	_key_dialog.theme = _root.theme
+	add_child(_key_dialog)
+	_key_dialog.file_selected.connect(func(path: String) -> void:
+		if _key_dialog.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
+			export_key.emit(path)
+		else:
+			import_key.emit(path))
+	save_key.pressed.connect(func() -> void:
+		_key_dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE
+		_key_dialog.title = "Save your key (keep this file private)"
+		_key_dialog.current_file = "driftwide-key.pem"
+		_key_dialog.popup_centered())
+	load_key.pressed.connect(func() -> void:
+		_key_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+		_key_dialog.title = "Choose a saved Driftwide key"
+		_key_dialog.popup_centered())
 	form.add_child(copy)
+	form.add_child(keys)
 
 	# saved servers and servers on this network
 	var sp := _panel()
@@ -444,6 +482,15 @@ func _build_hud() -> void:
 	cross.set_anchors_preset(Control.PRESET_CENTER)
 	cross.position -= Vector2(6, 14)
 	_hud.add_child(cross)
+	# "F  Sit" / "F  Open the door": what pressing F would do right now
+	_use_hint = _label("", 17, Color(1.0, 0.95, 0.82))
+	_use_hint.set_anchors_preset(Control.PRESET_CENTER)
+	_use_hint.custom_minimum_size = Vector2(400, 0)
+	_use_hint.position = Vector2(-200, 40)
+	_use_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_use_hint.add_theme_constant_override("outline_size", 6)
+	_use_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+	_hud.add_child(_use_hint)
 
 	_stamina_box = VBoxContainer.new()
 	_stamina_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -511,6 +558,7 @@ func _build_hud() -> void:
 	var help := _make_side_panel("help", "How to play")
 	help.text = """[b]WASD[/b] move   [b]Shift[/b] run   [b]Space[/b] jump / swim up   [b]Ctrl[/b] dive
 [b]Double-tap Space[/b] fly (Space up, Ctrl down, Shift fast; land to stop)
+[b]F[/b] use: sit on seats, open doors, switch lamps and fires, play the jukebox
 [b]M[/b] mini map zoom / hide   [b]O[/b] plot panel   [b]Esc[/b] menu: settings, Spots, players
 [b]F2[/b] photo mode   [b]F12[/b] screenshot   [b]F3[/b] performance info
 [b]Mouse[/b] look   [b]Wheel[/b] zoom   [b]V[/b] first person
@@ -889,6 +937,11 @@ func close_prompt() -> void:
 		_prompt_edit.release_focus()
 
 
+func set_use_hint(t: String) -> void:
+	if _use_hint and _use_hint.text != t:
+		_use_hint.text = t
+
+
 func toast(t: String) -> void:
 	_toast.text = t
 	_toast_t = 5.0
@@ -905,7 +958,40 @@ func set_journal(entries: Array) -> void:
 	for e in entries:
 		var c: Array = e.get("c", [0, 0])
 		lines.append("[color=#ffb060]%s[/color]\n   chunk %d, %d · first found by %s" % [e.get("name", "?"), int(c[0]), int(c[1]), e.get("first_by", "?")])
-	_journal_text.text = "You haven't found any landmarks yet. Look for the glow." if lines.is_empty() else "\n".join(lines)
+	_journal_landmarks = "You haven't found any landmarks yet. Look for the glow." if lines.is_empty() else "\n".join(lines)
+	_show_journal()
+
+
+## The collection half of the journal: what you've spotted, and hints for
+## what you haven't (press F when you see a critter or flower).
+func set_collection(seen: Array, on: bool = true) -> void:
+	var lines: Array = ["[b]Collection[/b]  %d of %d spotted   [color=#9fb4c8](F to note one down)[/color]" % [seen.size(), Wildlife.SPECIES.size()]]
+	if not on:
+		lines[0] = "[b]Collection[/b]  %d of %d spotted   [color=#9fb4c8](critters are turned off on this server; your journal is kept)[/color]" % [seen.size(), Wildlife.SPECIES.size()]
+	for cat in Wildlife.CATS:
+		var row: Array = []
+		for sp in Wildlife.SPECIES:
+			if sp["cat"] != cat:
+				continue
+			if seen.has(sp["id"]):
+				row.append("[color=#ffb060]%s[/color]" % sp["name"])
+			elif float(sp.get("min", 0.0)) > 0.0:
+				row.append("[color=#7d8a96]??? (far out, %d km+)[/color]" % int(float(sp["min"]) / 1000.0))
+			elif bool(sp.get("night", false)):
+				row.append("[color=#7d8a96]??? (after dark)[/color]")
+			else:
+				row.append("[color=#7d8a96]???[/color]")
+		lines.append("[color=#c8e6ff]%s:[/color] %s" % [Wildlife.CAT_NAMES[cat], ", ".join(row)])
+	_journal_collection = "\n".join(lines)
+	_show_journal()
+
+
+func _show_journal() -> void:
+	var parts: Array = []
+	if _journal_collection != "":
+		parts.append(_journal_collection)
+	parts.append("[b]Landmarks[/b]\n" + _journal_landmarks)
+	_journal_text.text = "\n\n".join(parts)
 
 
 # ------------------------------------------------------------ chat

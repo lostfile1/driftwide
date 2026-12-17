@@ -60,6 +60,7 @@ func parseHour(s string) (float64, bool) {
 }
 
 func (h *Hub) broadcastClock() {
+	h.rec.Save()
 	h.rec.dirty = true
 	h.broadcast(h.clockMsg("clock"), nil)
 }
@@ -85,6 +86,7 @@ func (h *Hub) timeCmd(p *Player, args []string) {
 			h.broadcastClock()
 		}
 		h.announceSys(fmt.Sprintf("%s froze time at %s.", p.name, clockText(h.hourNow())))
+		h.audit(p, "time", "freeze")
 	case "unfreeze", "resume", "start", "run":
 		if h.rec.Meta.TimeFrozen {
 			at := h.rec.Meta.FrozenAt
@@ -94,6 +96,7 @@ func (h *Hub) timeCmd(p *Player, args []string) {
 			h.broadcastClock()
 		}
 		h.announceSys(p.name + " let time run again.")
+		h.audit(p, "time", "unfreeze")
 	case "set":
 		if len(args) < 2 {
 			p.notice("Usage: /time set <14:30 | 2pm | morning | noon | sunset | night | midnight>")
@@ -113,6 +116,7 @@ func (h *Hub) timeCmd(p *Player, args []string) {
 		}
 		h.broadcastClock()
 		h.announceSys(fmt.Sprintf("%s set the time to %s%s.", p.name, clockText(target), frozen))
+		h.audit(p, "time", "set "+clockText(target))
 	default:
 		if _, ok := parseHour(strings.Join(args, " ")); ok {
 			h.timeCmd(p, append([]string{"set"}, args...)) // "/time noon" works too
@@ -152,6 +156,7 @@ func (h *Hub) weatherCmd(p *Player, args []string) {
 	h.rec.Meta.Weather = w
 	h.broadcastClock()
 	h.announceSys(p.name + " " + says + ".")
+	h.audit(p, "weather", map[bool]string{true: "auto", false: w}[w == ""])
 }
 
 // announceSys sends a short server line to everyone.

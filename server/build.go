@@ -90,7 +90,7 @@ func (h *Hub) claimInfo(p *Player, c [2]int64) any {
 	name := h.rec.Display(cl.Owner)
 	info := M{"owner": name, "mine": cl.Owner == p.fp, "can": h.canBuild(p, c), "can_t": h.canTerrain(p, c),
 		"welcome": cl.Welcome, "name": cl.Name, "build": modeOr(cl.Build), "terrain": modeOr(cl.Terrain),
-		"radio": cl.Radio, "time": cl.Time}
+		"radio": cl.Radio, "time": cl.Time, "use": useOr(cl.Use)}
 	if cl.Owner == p.fp {
 		// the owner's plot panel lists their friends
 		friends := []string{}
@@ -169,6 +169,7 @@ func (h *Hub) buildOne(p *Player, r BuildReq, checkReach bool) string {
 		acct.Pieces++
 		h.rec.dirty = true
 	}
+	h.histBuild(p, c, piece)
 	h.broadcastNear(M{"t": "piece", "c": c, "piece": piece, "by": p.id, "n": r.N}, c)
 	return ""
 }
@@ -220,6 +221,7 @@ func (h *Hub) onUnbuild(p *Player, in *In) {
 	if !ok {
 		return
 	}
+	h.histRemove(p, c, removed)
 	if fp, ok := h.rec.byShort[removed.O]; ok {
 		if a := h.rec.Accounts[fp]; a != nil && a.Pieces > 0 {
 			a.Pieces--
@@ -237,6 +239,9 @@ func (h *Hub) onPaint(p *Player, in *In) {
 	piece := h.store.Find(c[0], c[1], in.ID)
 	if piece == nil || !h.canModify(p, c, piece) {
 		return
+	}
+	if piece.C != in.Color {
+		h.histPaint(p, c, in.ID, piece.C, in.Color)
 	}
 	piece.C = in.Color
 	h.store.Touch(c[0], c[1])
@@ -286,6 +291,9 @@ func (h *Hub) plotCmd(p *Player, cmd, arg, rest string) {
 		if cl == nil || (cl.Owner != p.fp && !p.can("build_anywhere")) {
 			p.notice("This chunk isn't your plot.")
 			return
+		}
+		if cl.Owner != p.fp {
+			h.audit(p, "unclaim", fmt.Sprintf("%s's plot at chunk %d,%d", h.rec.Display(cl.Owner), c[0], c[1]))
 		}
 		delete(h.rec.Claims, key)
 		h.rec.dirty = true
@@ -405,6 +413,9 @@ func (h *Hub) plotWelcome(p *Player, text string) {
 		if cl == nil || (cl.Owner != p.fp && !p.can("build_anywhere")) {
 			p.notice("Stand on one of your plots to set its welcome message (or use /plot welcome all <message>).")
 			return
+		}
+		if cl.Owner != p.fp {
+			h.audit(p, "plot welcome", fmt.Sprintf("%s's plot at chunk %d,%d: %q", h.rec.Display(cl.Owner), p.chunk[0], p.chunk[1], text))
 		}
 		cl.Welcome = text
 		changed = append(changed, p.chunk)

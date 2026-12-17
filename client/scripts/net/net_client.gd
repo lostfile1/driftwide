@@ -34,7 +34,8 @@ var player_name := ""
 var address := ""
 var _host := ""
 var _repinned := false   # already re-trusted a local server's new certificate this attempt
-var expect_fp := ""      # certificate fingerprint from an invite code ("" = trust on first use)
+var expect_fp := ""
+var _hello_version := 1      # certificate fingerprint from an invite code ("" = trust on first use)
 var _tcp := StreamPeerTCP.new()
 var _tls: StreamPeerTLS
 var _pinned := ""
@@ -84,6 +85,21 @@ static func cert_fp(pem: String) -> String:
 	hc.start(HashingContext.HASH_SHA256)
 	hc.update(der)
 	return hc.finish().hex_encode().substr(0, 32)
+
+
+## SHA-256 of a PEM certificate's DER bytes (the server's identity in logins).
+static func cert_sha256(pem: String) -> PackedByteArray:
+	var body := pem.replace("-----BEGIN CERTIFICATE-----", "").replace("-----END CERTIFICATE-----", "")
+	body = body.replace("\n", "").replace("\r", "").strip_edges()
+	if body == "":
+		return PackedByteArray()
+	var der := Marshalls.base64_to_raw(body)
+	if der.is_empty():
+		return PackedByteArray()
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(der)
+	return hc.finish()
 
 
 static func fp_matches(fp: String, expected: String) -> bool:
@@ -315,6 +331,7 @@ func _handle(msg: Dictionary) -> void:
 				status_changed.emit("Server certificate %s. Connecting securely..." % ("matches the invite code" if want != "" else "saved"))
 				return
 			_nonce = Marshalls.base64_to_raw(str(msg.get("nonce", "")))
+			_hello_version = int(msg.get("v", 1))
 			_bits = int(msg.get("bits", 18))
 			if _nonce.size() != 16 or _bits > 32:
 				disconnect_now("Server sent a bad challenge.")
@@ -337,13 +354,23 @@ func _handle(msg: Dictionary) -> void:
 func _send_auth(counter: int) -> void:
 	_pow.finish()
 	_pow = null
+	# The signature names this server (the SHA-256 of the certificate our TLS
+	# connection was just verified against), so a dishonest server can't pass
+	# our login on to another one. Servers older than v2 use the old form.
+	var v2 := _hello_version >= 2
 	var hc := HashingContext.new()
 	hc.start(HashingContext.HASH_SHA256)
-	hc.update("DW1".to_ascii_buffer())
+	hc.update(("DW2" if v2 else "DW1").to_ascii_buffer())
 	hc.update(_nonce)
 	hc.update(identity.fp)
 	hc.update(PowSolver.counter_bytes(counter))
+	if v2:
+		var sid := cert_sha256(_pinned)
+		if sid.is_empty():
+			disconnect_now("Couldn't confirm the server's identity before signing in.")
+			return
+		hc.update(sid)
 	var sig := identity.sign_digest(hc.finish())
 	state = State.WAIT_WELCOME
 	status_changed.emit("Signing in with your key...")
-	send({"t": "auth", "pub": identity.pub_pem, "name": player_name, "counter": counter, "sig": Marshalls.raw_to_base64(sig)})
+	send({"t": "auth", "av": 2 if v2 else 1, "pub": identity.pub_pem, "name": player_name, "counter": counter, "sig": Marshalls.raw_to_base64(sig)})

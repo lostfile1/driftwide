@@ -47,6 +47,9 @@ var _fall_speed := 0.0         # downward speed just before touching down
 var _was_on_floor := true
 var _was_swimming := false
 var _move_x := 0.0             # sideways input, for the flight tilt
+var seat: Node3D = null        # the piece you're sitting on (bench, chair, hammock...)
+var seat_offset := Vector3.ZERO  # where on it, in the piece's own space
+const SIT_DROP := 0.42         # body origin sits this far below the seat surface
 
 
 func _ready() -> void:
@@ -174,9 +177,14 @@ func current_chunk() -> Array:
 
 
 func teleport(c: Vector2i, p: Vector3) -> void:
+	# land on the ground: when no height was given (-9999), and when the
+	# height given (say "/goto 50000 0 0") would put you inside a hill
+	var ground := world.ground_height(c, p.x, p.z)
 	var y := p.y
 	if y < -9000.0:
-		y = maxf(world.ground_height(c, p.x, p.z), TerrainGen.SEA) + 1.5
+		y = maxf(ground, TerrainGen.SEA) + 1.5
+	elif y < ground + 0.1:
+		y = ground + 1.5
 	var d: Vector2i = c - world.origin
 	if maxi(absi(d.x), absi(d.y)) > 6:
 		world.recenter(c)
@@ -184,6 +192,24 @@ func teleport(c: Vector2i, p: Vector3) -> void:
 	velocity = Vector3.ZERO
 	stamina = 1.0
 	_blackout_sent = false
+	seat = null
+
+
+## Sit down on a seat piece (press F next to it). Moving or jumping stands up.
+func sit_on(node: Node3D, local: Vector3) -> void:
+	seat = node
+	seat_offset = local
+	flying = false
+	emote = -1
+	velocity = Vector3.ZERO
+
+
+func stand_up() -> void:
+	if seat != null and is_instance_valid(seat) and seat.is_inside_tree():
+		var front: Vector3 = seat.global_transform * (seat_offset + Vector3(0, 0, -0.75))
+		global_position = Vector3(front.x, seat.global_position.y + 0.05, front.z)
+	seat = null
+	velocity = Vector3.ZERO
 
 
 func _physics_process(delta: float) -> void:
@@ -199,6 +225,21 @@ func _physics_process(delta: float) -> void:
 	if unc != in_uncharted:
 		in_uncharted = unc
 		entered_uncharted.emit(unc)
+
+	if seat != null:
+		if not is_instance_valid(seat) or not seat.is_inside_tree():
+			seat = null   # the seat was removed under you
+		elif input_enabled and (Input.get_vector("move_left", "move_right", "move_forward", "move_back").length() > 0.2 \
+				or Input.is_action_just_pressed("jump")):
+			stand_up()
+		else:
+			global_position = seat.global_transform * seat_offset - Vector3(0, SIT_DROP, 0)
+			velocity = Vector3.ZERO
+			avatar.rotation.y = seat.global_rotation.y
+			anim = Avatar.Anim.SIT
+			avatar.set_anim(anim)
+			_send_state(delta)
+			return
 
 	# Swimming uses hysteresis: buoyancy holds you just above SWIM_LINE, so a
 	# plain "below the line?" test flipped every few frames (the old jitter).
@@ -290,10 +331,15 @@ func _physics_process(delta: float) -> void:
 	else:
 		anim = Avatar.Anim.IDLE
 	avatar.set_anim(anim)
+	_send_state(delta)
 
+
+func _send_state(delta: float) -> void:
 	_send_t += delta
 	if _send_t >= 0.1 and net != null:
 		_send_t = 0.0
+		var cl := current_chunk()
+		var here: Vector2i = cl[0]
 		var lp: Vector3 = cl[1]
 		net.send({"t": "state", "c": [here.x, here.y], "p": [snappedf(lp.x, 0.01), snappedf(lp.y, 0.01), snappedf(lp.z, 0.01)],
 			"yaw": snappedf(avatar.rotation.y, 0.01), "anim": int(anim)})

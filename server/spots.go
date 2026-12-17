@@ -122,6 +122,9 @@ func (h *Hub) spotCmd(p *Player, args string) {
 	case "remove", "delete", "del":
 		for i, s := range h.spots.Spots {
 			if equalFold(s.Name, name) && (s.Owner == p.fp || p.can("manage_spots")) {
+				if s.Owner != p.fp {
+					h.audit(p, "spot remove", fmt.Sprintf("%q by %s", s.Name, h.rec.Display(s.Owner)))
+				}
 				h.spots.Spots = append(h.spots.Spots[:i], h.spots.Spots[i+1:]...)
 				h.saveSpots()
 				h.broadcastSpots()

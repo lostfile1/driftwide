@@ -147,6 +147,8 @@ func _rebuild() -> void:
 		var lines: Array = ["Owner: %s" % str(d.get("owner", "?"))]
 		lines.append("Building: %s" % _mode_text(str(d.get("build", "friends"))) + ("  (you can build here)" if bool(d.get("can", false)) else ""))
 		lines.append("Reshaping the land: %s" % _mode_text(str(d.get("terrain", "friends"))))
+		if str(d.get("use", "everyone")) != "everyone":
+			lines.append("Doors, lamps and jukeboxes: %s" % _mode_text(str(d["use"])))
 		if str(d.get("time", "")) != "":
 			lines.append("Time of day: always %s" % str(d["time"]))
 		if str(d.get("radio", "")) != "":
@@ -169,6 +171,8 @@ func _rebuild() -> void:
 		func(i: int) -> void: _say("/plot set %sbuild %s" % [_scope(), MODES[i]]))
 	_choice_row("Who can reshape", MODE_NAMES, maxi(MODES.find(str(d.get("terrain", "friends"))), 0),
 		func(i: int) -> void: _say("/plot set %sterrain %s" % [_scope(), MODES[i]]))
+	_choice_row("Who can use doors, lamps, jukebox", MODE_NAMES, maxi(MODES.find(str(d.get("use", "everyone"))), 0),
+		func(i: int) -> void: _say("/plot set %suse %s" % [_scope(), MODES[i]]))
 	_choice_row("Time of day", TIME_NAMES, maxi(TIMES.find(str(d.get("time", ""))), 0),
 		func(i: int) -> void: _say("/plot set %stime %s" % [_scope(), TIMES[i] if TIMES[i] != "" else "auto"]))
 	_field_row("Radio station (MP3 stream link)", str(d.get("radio", "")), "https://... (empty turns it off)", "Set", 300,

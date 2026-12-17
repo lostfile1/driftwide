@@ -337,7 +337,7 @@ func add_piece(p: Dictionary, pop: bool = false) -> void:
 		return
 	var pos: Array = p["p"]
 	var text := str(p.get("tx", ""))
-	var node := Pieces.make_node(int(p["k"]), int(p["col"]), int(p["r"]), text)
+	var node := Pieces.make_node(int(p["k"]), int(p["col"]), int(p["r"]), text, int(p.get("s", 0)))
 	node.position = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
 	node.set_meta("piece_id", id)
 	node.set_meta("chunk", coord)
@@ -346,6 +346,7 @@ func add_piece(p: Dictionary, pop: bool = false) -> void:
 	node.set_meta("col", int(p["col"]))
 	node.set_meta("rot", int(p["r"]))
 	node.set_meta("text", text)
+	node.set_meta("s", int(p.get("s", 0)))
 	pieces_root.add_child(node)
 	piece_nodes[id] = node
 	if pop:
@@ -371,8 +372,18 @@ func repaint_piece(id: int, col: int) -> void:
 	var node: Node3D = piece_nodes[id]
 	var mi := node.get_node_or_null("Mesh") as MeshInstance3D
 	if mi:
-		mi.mesh = Pieces.mesh(int(node.get_meta("kind")), col)
+		var k := int(node.get_meta("kind"))
+		mi.mesh = Pieces.mesh(k, col, Pieces.is_off(k, int(node.get_meta("s", 0))))
 	node.set_meta("col", col)
+
+
+## An interactive piece changed state (door opened, lamp switched off...).
+func set_piece_state(id: int, s: int) -> void:
+	if not piece_nodes.has(id):
+		return
+	var node: Node3D = piece_nodes[id]
+	node.set_meta("s", s)
+	Pieces.apply_state(node, int(node.get_meta("kind")), int(node.get_meta("col")), s, true)
 
 
 ## Plot outline: a coloured line around the chunk's edge, hugging the ground.

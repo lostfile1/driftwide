@@ -41,6 +41,11 @@ var PermInfo = []struct{ Name, What string }{
 	{"roles", "/role: give players roles"},
 	{"time", "/time set, freeze and unfreeze the time of day"},
 	{"weather", "/weather clear, rain or auto"},
+	{"critters", "/critters on or off: the collection journal's birds, fish, shells and flowers"},
+	{"goto", "/goto any coordinates (for testing and moderation)"},
+	{"audit", "/log: read the staff action log"},
+	{"inspect", "/inspect who built or changed things nearby"},
+	{"rollback", "/rollback a player's building and terrain changes"},
 }
 
 type RoleTag struct {
@@ -122,7 +127,7 @@ func DefaultRoles() map[string][]string {
 	return map[string][]string{
 		"visitor":   {"chat", "nick", "avatar", "travel"},
 		"member":    {"@visitor", "shout", "fly", "build", "terrain", "claim", "spot"},
-		"moderator": {"@member", "kick", "mute", "announce", "build_anywhere", "manage_spots"},
+		"moderator": {"@member", "kick", "mute", "announce", "build_anywhere", "manage_spots", "audit", "inspect", "rollback"},
 		"admin":     {"*"},
 	}
 }
@@ -306,6 +311,7 @@ func (h *Hub) roleCmd(p *Player, target, roleName string) {
 		}
 	}
 	log.Printf("%s set %s's role to %s", p.name, h.rec.Display(fp), roleName)
+	h.audit(p, "role", fmt.Sprintf("%s: %s -> %s", h.rec.Display(fp), cur, roleName))
 	p.notice(fmt.Sprintf("%s is now a %s.", h.rec.Display(fp), roleName))
 }
 
@@ -363,6 +369,7 @@ func (h *Hub) muteCmd(p *Player, cmd, target string) {
 	}
 	a.Muted = cmd == "/mute"
 	h.rec.dirty = true
+	h.audit(p, strings.TrimPrefix(cmd, "/"), h.rec.Display(fp))
 	for _, o := range h.players {
 		if o.fp == fp {
 			if a.Muted {

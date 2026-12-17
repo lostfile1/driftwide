@@ -54,6 +54,19 @@ func chunksForVertex(gx, gz int64) [][3]int64 {
 	return out
 }
 
+// setVertex writes one terrain vertex into every chunk that shares it.
+func (h *Hub) setVertex(gx, gz int64, hv, pv int16) {
+	for _, c := range chunksForVertex(gx, gz) {
+		d := h.store.Get(c[0], c[1])
+		if d.Terrain == nil {
+			d.Terrain = &TerrainEdit{H: make([]int16, TerrainN), P: make([]int16, TerrainN)}
+		}
+		d.Terrain.H[c[2]] = hv
+		d.Terrain.P[c[2]] = pv
+		h.store.Touch(c[0], c[1])
+	}
+}
+
 func (h *Hub) vertexValue(gx, gz int64) (int16, int16) {
 	cs := chunksForVertex(gx, gz)
 	d := h.store.Get(cs[0][0], cs[0][1])
@@ -84,6 +97,7 @@ func (h *Hub) onTerrain(p *Player, in *In) {
 	}
 	accepted := make([][4]int64, 0, len(in.V))
 	rejected := make([][4]int64, 0)
+	var changes [][6]int64 // for the edit history: old and new values
 	denied := ""
 	for _, v := range in.V {
 		gx, gz, hv, pv := v[0], v[1], v[2], v[3]
@@ -129,6 +143,10 @@ func (h *Hub) onTerrain(p *Player, in *In) {
 			rejected = append(rejected, [4]int64{gx, gz, int64(ch), int64(cp)})
 			continue
 		}
+		oh, op := h.vertexValue(gx, gz)
+		if int64(oh) != hv || int64(op) != pv {
+			changes = append(changes, [6]int64{gx, gz, int64(oh), int64(op), hv, pv})
+		}
 		for _, c := range cs {
 			d := h.store.Get(c[0], c[1])
 			d.Terrain.H[c[2]] = int16(hv)
@@ -137,6 +155,7 @@ func (h *Hub) onTerrain(p *Player, in *In) {
 		}
 		accepted = append(accepted, [4]int64{gx, gz, hv, pv})
 	}
+	h.histTerrain(p, changes)
 	if len(accepted) > 0 {
 		c := [2]int64{floorDiv(accepted[0][0], TerrainRes), floorDiv(accepted[0][1], TerrainRes)}
 		b := M{"t": "terrain", "v": accepted}

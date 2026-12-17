@@ -14,6 +14,13 @@ func modeOr(m string) string {
 	return m
 }
 
+func useOr(m string) string {
+	if m == "" {
+		return "everyone"
+	}
+	return m
+}
+
 func modeText(m string) string {
 	switch m {
 	case "owner":
@@ -28,6 +35,7 @@ const plotSetHelp = `Plot settings (add "all" to change every plot you own, e.g.
   /plot set name <name>                          shown to people walking in ("" to clear: /plot set name)
   /plot set build owner|friends|everyone         who can build here
   /plot set terrain owner|friends|everyone       who can reshape the land here
+  /plot set use owner|friends|everyone           who can open doors, switch lamps, play the jukebox
   /plot set time auto|morning|noon|sunset|night  fixed time of day while inside
   /plot set radio <MP3 stream URL>|off           internet radio that plays while people are inside
   /plot welcome <message>                        greeting for visitors`
@@ -91,6 +99,17 @@ func (h *Hub) plotSet(p *Player, text string) {
 			apply = func(cl *Claim) { cl.Terrain = v }
 		}
 		done = key + ": " + modeText(v)
+	case "use":
+		v := strings.ToLower(val)
+		if v != "owner" && v != "friends" && v != "everyone" {
+			p.notice("Usage: /plot set use owner|friends|everyone")
+			return
+		}
+		if v == "everyone" {
+			v = ""
+		}
+		apply = func(cl *Claim) { cl.Use = v }
+		done = "using doors, lamps and jukeboxes: " + modeText(useOr(v))
 	case "time":
 		v := strings.ToLower(val)
 		switch v {
@@ -147,6 +166,9 @@ func (h *Hub) plotSet(p *Player, text string) {
 		if cl == nil || (cl.Owner != p.fp && !p.can("build_anywhere")) {
 			p.notice("Stand on one of your plots to change it (or use /plot set all ...).")
 			return
+		}
+		if cl.Owner != p.fp {
+			h.audit(p, "plot set", fmt.Sprintf("%s's plot at chunk %d,%d: %s", h.rec.Display(cl.Owner), p.chunk[0], p.chunk[1], text))
 		}
 		apply(cl)
 		changed = append(changed, p.chunk)

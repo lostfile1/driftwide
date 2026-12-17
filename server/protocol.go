@@ -51,6 +51,7 @@ type In struct {
 	Pub     string `json:"pub"`
 	Name    string `json:"name"`
 	Counter uint64 `json:"counter"`
+	AV      int    `json:"av"` // auth version (2: the signature includes the server's certificate)
 	Sig     string `json:"sig"`
 
 	// state / build

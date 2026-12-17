@@ -49,8 +49,8 @@ func dial(t *testing.T, h *Hub, name string) *tc {
 	var ctr uint64
 	for ; !powOK(nonce, fp[:], ctr, bits); ctr++ {
 	}
-	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr))
-	c.send(M{"t": "auth", "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": name, "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
+	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr, serverIDOf(h.certPEM)))
+	c.send(M{"t": "auth", "av": 2, "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": name, "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
 	w := c.read()
 	if w["t"] != "welcome" {
 		t.Fatalf("%s not welcomed: %v", name, w)
@@ -454,7 +454,7 @@ func TestSpotsMapAndBackups(t *testing.T) {
 		}
 		seen[hdr.Name] = true
 	}
-	for _, want := range []string{"spots.json", "claims.json", "accounts.json", "world/explored.bin"} {
+	for _, want := range []string{"spots.json", "claims.json", "accounts.json", "world/charted/index.json"} {
 		if !seen[want] {
 			t.Fatalf("backup missing %s (has %v)", want, seen)
 		}
@@ -501,8 +501,8 @@ func TestMaxPlayersCommand(t *testing.T) {
 	var ctr uint64
 	for ; !powOK(nonce, fp[:], ctr, int(hello["bits"].(float64))); ctr++ {
 	}
-	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr))
-	third.send(M{"t": "auth", "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": "Late", "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
+	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr, serverIDOf(h.certPEM)))
+	third.send(M{"t": "auth", "av": 2, "pub": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "name": "Late", "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
 	resp := third.read()
 	if resp["t"] != "denied" || resp["reason"] != "server is full" {
 		t.Fatalf("third player should be refused, got %v", resp)
@@ -1315,4 +1315,410 @@ func TestTimeAndWeatherCommands(t *testing.T) {
 	}
 	boss.send(M{"t": "chat", "text": "/weather auto"})
 	pal.want("auto", func(m M) bool { return m["t"] == "clock" && m["weather"] == "" })
+}
+
+func testCertPEM(t *testing.T) string {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "driftwide"}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// A dishonest server can't pass a login it receives on to another server:
+// the signature names the server it was made for.
+func TestLoginCantBeRelayed(t *testing.T) {
+	mk := func() *Hub {
+		cfg := DefaultConfig()
+		cfg.FirstPlayerAdmin = false
+		cfg.DataDir = t.TempDir()
+		cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+		cfg.MinFreeMB = 0
+		cfg.MaxConnsPerIP = 100
+		h, err := NewHub(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.certPEM = testCertPEM(t)
+		return h
+	}
+	evil, target := mk(), mk()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	fp := sha256.Sum256(der)
+	pub := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+
+	try := func(signFor *Hub, av int) M {
+		ca, cb := net.Pipe()
+		go target.serveConn(&fakeAddrConn{Conn: cb})
+		c := &tc{t: t, conn: ca, r: bufio.NewReader(ca)}
+		hello := c.read()
+		if hello["v"] != float64(2) {
+			t.Fatalf("hello version %v", hello["v"])
+		}
+		// the attacker hands the target's challenge to the victim, who
+		// solves and signs it believing they're joining signFor
+		nonce, _ := base64.StdEncoding.DecodeString(hello["nonce"].(string))
+		var ctr uint64
+		for ; !powOK(nonce, fp[:], ctr, int(hello["bits"].(float64))); ctr++ {
+		}
+		sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, authDigest(nonce, fp[:], ctr, serverIDOf(signFor.certPEM)))
+		c.send(M{"t": "auth", "av": av, "pub": pub, "name": "Victim", "counter": ctr, "sig": base64.StdEncoding.EncodeToString(sig)})
+		resp := c.read()
+		ca.Close()
+		return resp
+	}
+	if r := try(evil, 2); r["t"] != "denied" || r["reason"] != "signature is invalid" {
+		t.Fatalf("a login signed for another server was accepted: %v", r)
+	}
+	if r := try(target, 1); r["t"] != "denied" || !strings.Contains(fmt.Sprint(r["reason"]), "newer version") {
+		t.Fatalf("an old-style login should get an update message: %v", r)
+	}
+	if r := try(target, 2); r["t"] != "welcome" {
+		t.Fatalf("a proper login was refused: %v", r)
+	}
+}
+
+func TestGotoAndStaffLog(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boss := dial(t, h, "Boss")
+	pal := dial(t, h, "Pal")
+	h.mu.Lock()
+	h.cfg.Admins = []string{h.players[boss.id].fp}
+	h.applyRole(h.players[boss.id])
+	h.players[boss.id].chatBucket = NewBucket(100, 100)
+	h.mu.Unlock()
+
+	pal.send(M{"t": "chat", "text": "/goto 1000 1000"})
+	pal.wantChat("can't teleport anywhere")
+	pal.send(M{"t": "chat", "text": "/log"})
+	pal.wantChat("can't read the staff log")
+
+	// far out: 16 billion metres east, still inside the world
+	boss.send(M{"t": "chat", "text": "/goto 16000000000 -40"})
+	tp := boss.want("teleport", func(m M) bool { return m["t"] == "teleport" })
+	c := tp["c"].([]any)
+	if c[0] != float64(500000000) || c[1] != float64(-2) {
+		t.Fatalf("landed in chunk %v", c)
+	}
+	if p := tp["p"].([]any); p[1] != float64(-9999) || p[2] != float64(24) {
+		t.Fatalf("landed at %v", p)
+	}
+	boss.wantChat("Whoosh")
+	boss.send(M{"t": "chat", "text": "/goto chunk -1073741820 5"})
+	boss.want("teleport to the far west", func(m M) bool { return m["t"] == "teleport" })
+	boss.send(M{"t": "chat", "text": "/goto 99999999999999 0"})
+	boss.wantChat("past the edge of the world")
+	boss.send(M{"t": "chat", "text": "/goto banana"})
+	boss.wantChat("Usage: /goto")
+
+	// staff actions land in the log, with who did them
+	boss.send(M{"t": "chat", "text": "/weather rain"})
+	boss.wantChat("made it rain")
+	boss.send(M{"t": "chat", "text": "/mute Pal"})
+	boss.wantChat("Pal#")
+	boss.send(M{"t": "chat", "text": "/kick Pal"})
+	time.Sleep(100 * time.Millisecond)
+	boss.send(M{"t": "chat", "text": "/log"})
+	m := boss.want("log", func(m M) bool { s, _ := m["text"].(string); return strings.Contains(s, "staff actions") })
+	text := m["text"].(string)
+	for _, want := range []string{"goto chunk 500000000,-2", "weather rain", "mute Pal#", "kick Pal#"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("staff log is missing %q:\n%s", want, text)
+		}
+	}
+	raw, _ := os.ReadFile(filepath.Join(cfg.DataDir, "admin.log"))
+	if !strings.Contains(string(raw), `"action":"kick"`) || !strings.Contains(string(raw), `"by":"Boss#`) {
+		t.Fatalf("admin.log: %s", raw)
+	}
+}
+
+func TestInspectAndRollback(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Owner")
+	griefer := dial(t, h, "Griefer")
+	mod := dial(t, h, "Mod")
+	h.mu.Lock()
+	for _, id := range []int{owner.id, griefer.id, mod.id} {
+		h.players[id].chatBucket = NewBucket(100, 100)
+		h.players[id].buildBucket = NewBucket(1000, 1000)
+	}
+	h.rec.Accounts[h.players[mod.id].fp].Role = "moderator"
+	h.applyRole(h.players[mod.id])
+	h.mu.Unlock()
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	for _, c := range []*tc{owner, griefer, mod} {
+		c.send(at)
+	}
+	time.Sleep(100 * time.Millisecond)
+	place := func(c *tc, x float64, n int) float64 {
+		c.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{x, 5, 16}, "k": 0, "r": 0, "col": 0, "n": n})
+		m := c.want("placed", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(n) })
+		return m["piece"].(map[string]any)["id"].(float64)
+	}
+	// the owner claims the plot and trusts a "friend", who turns out to be a griefer
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed")
+	owner.send(M{"t": "chat", "text": "/trust Griefer"})
+	owner.wantChat("can now build")
+	a := place(owner, 12, 1)
+	b := place(owner, 14, 2)
+	c := place(owner, 16, 3)
+	// the griefer removes two, repaints the third, builds junk, digs a hole
+	griefer.send(M{"t": "unbuild", "c": []int{0, 0}, "id": a})
+	griefer.send(M{"t": "unbuild", "c": []int{0, 0}, "id": b})
+	griefer.send(M{"t": "paint", "c": []int{0, 0}, "id": c, "col": 5})
+	junk1 := place(griefer, 18, 10)
+	junk2 := place(griefer, 20, 11)
+	griefer.send(M{"t": "terrain", "v": [][]int64{{20, 20, -900, 3}, {21, 20, -900, 3}}})
+	time.Sleep(150 * time.Millisecond)
+	// a friend repaints the junk piece afterwards: the rollback must leave that one alone
+	owner.send(M{"t": "paint", "c": []int{0, 0}, "id": junk2, "col": 2})
+	time.Sleep(100 * time.Millisecond)
+
+	mod.send(M{"t": "chat", "text": "/inspect"})
+	ins := mod.want("inspect", func(m M) bool { s, _ := m["text"].(string); return strings.Contains(s, "Changes in the last 7 days") })
+	txt := ins["text"].(string)
+	if !strings.Contains(txt, "Griefer#") || !strings.Contains(txt, "built 2, removed 2, repainted 1, reshaped 2 terrain points") {
+		t.Fatalf("inspect:\n%s", txt)
+	}
+
+	// members can't; a moderator can't roll back an admin; but can roll back the griefer
+	griefer.send(M{"t": "chat", "text": "/rollback Owner 1h"})
+	griefer.wantChat("can't roll back changes")
+	mod.send(M{"t": "chat", "text": "/rollback Griefer 1h"})
+	res := mod.want("rollback", func(m M) bool { s, _ := m["text"].(string); return strings.Contains(s, "Rolled back") })
+	rt := res["text"].(string)
+	if !strings.Contains(rt, "removed 1 pieces, restored 2, repainted 1, restored 2 terrain points") || !strings.Contains(rt, "Left 1 things alone") {
+		t.Fatalf("rollback summary: %s", rt)
+	}
+
+	h.mu.Lock()
+	d := h.store.Get(0, 0)
+	kinds := map[float32]int{}
+	for _, pc := range d.Pieces {
+		kinds[pc.P[0]] = pc.C
+	}
+	hv, pv := h.vertexValue(20, 20)
+	h.mu.Unlock()
+	if _, ok := kinds[12]; !ok {
+		t.Fatal("removed piece at x=12 not restored")
+	}
+	if _, ok := kinds[14]; !ok {
+		t.Fatal("removed piece at x=14 not restored")
+	}
+	if kinds[16] != 0 {
+		t.Fatalf("repaint not undone: colour %d", kinds[16])
+	}
+	if _, ok := kinds[18]; ok {
+		t.Fatal("junk at x=18 still there")
+	}
+	if kinds[20] != 2 {
+		t.Fatal("the piece a friend changed afterwards should have been left alone")
+	}
+	if hv != 0 || pv != 0 {
+		t.Fatalf("terrain not restored: %d %d", hv, pv)
+	}
+	_ = junk1
+	if raw, _ := os.ReadFile(filepath.Join(cfg.DataDir, "admin.log")); !strings.Contains(string(raw), `"action":"rollback"`) {
+		t.Fatal("rollback not in the staff log")
+	}
+	for in, want := range map[string]time.Duration{"30m": 30 * time.Minute, "2h": 2 * time.Hour, "3d": 72 * time.Hour, "45": 45 * time.Minute} {
+		if got, ok := parseSpan(in); !ok || got != want {
+			t.Fatalf("parseSpan(%q) = %v", in, got)
+		}
+	}
+}
+
+func TestInteractivePieces(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := dial(t, h, "Owner")
+	guest := dial(t, h, "Guest")
+	h.mu.Lock()
+	for _, id := range []int{owner.id, guest.id} {
+		h.players[id].chatBucket = NewBucket(100, 100)
+		h.players[id].useBucket = NewBucket(100, 100)
+	}
+	h.mu.Unlock()
+	at := M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0}
+	owner.send(at)
+	guest.send(at)
+	time.Sleep(100 * time.Millisecond)
+	place := func(k int, x float64, n int) float64 {
+		owner.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{x, 5, 16}, "k": k, "r": 0, "col": 0, "n": n})
+		m := owner.want("placed", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(n) })
+		return m["piece"].(map[string]any)["id"].(float64)
+	}
+	door := place(47, 15, 1)
+	juke := place(48, 17, 2)
+	wall := place(3, 19, 3)
+	state := func(c *tc, id float64) float64 {
+		m := c.want("pstate", func(m M) bool { return m["t"] == "pstate" && m["id"] == id })
+		return m["s"].(float64)
+	}
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": door})
+	if s := state(owner, door); s != 1 {
+		t.Fatalf("door state %v", s)
+	}
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": door})
+	if s := state(owner, door); s != 0 {
+		t.Fatalf("door didn't close: %v", s)
+	}
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": juke, "n": 4})
+	if s := state(owner, juke); s != 3 {
+		t.Fatalf("jukebox tune %v", s)
+	}
+	// plain pieces can't be used; the state is saved with the piece
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": wall})
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	if pc := h.store.Find(0, 0, int64(juke)); pc == nil || pc.S != 3 {
+		t.Fatal("jukebox state not kept")
+	}
+	if pc := h.store.Find(0, 0, int64(wall)); pc.S != 0 {
+		t.Fatal("a wall got a state")
+	}
+	h.mu.Unlock()
+	// the owner can keep things to themselves
+	owner.send(M{"t": "chat", "text": "/claim"})
+	owner.wantChat("Claimed")
+	owner.send(M{"t": "chat", "text": "/plot set use owner"})
+	owner.wantChat("owner only")
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": door})
+	guest.wantChat("keeps their things to themselves")
+	owner.send(M{"t": "use", "c": []int{0, 0}, "id": door})
+	if s := state(owner, door); s != 1 {
+		t.Fatalf("owner couldn't open their door: %v", s)
+	}
+	// too far away
+	guest.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{30, 5, 30}, "yaw": 0, "anim": 0})
+	owner.send(M{"t": "chat", "text": "/plot set use everyone"})
+	owner.wantChat("everyone")
+	time.Sleep(100 * time.Millisecond)
+	guest.send(M{"t": "use", "c": []int{0, 0}, "id": door})
+	time.Sleep(150 * time.Millisecond)
+	h.mu.Lock()
+	if pc := h.store.Find(0, 0, int64(door)); pc.S != 1 {
+		t.Fatal("used from too far away")
+	}
+	h.mu.Unlock()
+}
+
+func TestCollectionJournal(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Kai")
+	h.mu.Lock()
+	h.players[a.id].useBucket = NewBucket(100, 100)
+	h.mu.Unlock()
+	a.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 1, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(100 * time.Millisecond)
+	spot := func(id string, c []int, p []float64) {
+		a.send(M{"t": "spot", "text": id, "c": c, "p": p})
+	}
+	spot("hibiscus", []int{0, 0}, []float64{18, 1, 17})
+	m := a.want("spotted", func(m M) bool { return m["t"] == "spotted" })
+	if m["sp"] != "hibiscus" || m["n"] != float64(1) || m["of"] != float64(len(speciesList)) {
+		t.Fatalf("spotted: %v", m)
+	}
+	spot("hibiscus", []int{0, 0}, []float64{18, 1, 17})      // already in the journal
+	spot("dragon", []int{0, 0}, []float64{18, 1, 17})        // not a real species
+	spot("parrot", []int{3, 0}, []float64{18, 1, 17})        // too far away from you
+	spot("golden_cowrie", []int{0, 0}, []float64{18, 1, 17}) // only lives far out
+	spot("conch", []int{0, 0}, []float64{20, 0, 20})
+	m = a.want("conch", func(m M) bool { return m["t"] == "spotted" })
+	if m["sp"] != "conch" || m["n"] != float64(2) {
+		t.Fatalf("expected only the conch to count, got %v", m)
+	}
+	// 3.2 km out, the golden cowrie can be found
+	h.mu.Lock()
+	p := h.players[a.id]
+	p.chunk, p.pos = [2]int64{100, 0}, [3]float64{16, 1, 16}
+	h.mu.Unlock()
+	spot("golden_cowrie", []int{100, 0}, []float64{17, 0, 16})
+	m = a.want("golden", func(m M) bool { return m["t"] == "spotted" })
+	if m["sp"] != "golden_cowrie" {
+		t.Fatalf("golden cowrie: %v", m)
+	}
+	h.mu.Lock()
+	seen := seenList(h.rec.Accounts[p.fp])
+	h.mu.Unlock()
+	if strings.Join(seen, ",") != "conch,golden_cowrie,hibiscus" {
+		t.Fatalf("journal: %v", seen)
+	}
+}
+
+func TestCrittersCanBeTurnedOff(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = true
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := dial(t, h, "Admin")
+	kid := dial(t, h, "Kid")
+	h.mu.Lock()
+	h.players[kid.id].useBucket = NewBucket(100, 100)
+	h.mu.Unlock()
+	kid.send(M{"t": "chat", "text": "/critters off"})
+	kid.wantChat("can't turn critters on or off")
+	admin.send(M{"t": "chat", "text": "/critters off"})
+	m := kid.want("critters", func(m M) bool { return m["t"] == "critters" })
+	if m["on"] != false {
+		t.Fatalf("%v", m)
+	}
+	kid.wantChat("sent the critters away")
+	kid.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 1, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(100 * time.Millisecond)
+	kid.send(M{"t": "spot", "text": "hibiscus", "c": []int{0, 0}, "p": []float64{17, 1, 16}})
+	time.Sleep(150 * time.Millisecond)
+	h.mu.Lock()
+	n := len(seenList(h.rec.Accounts[h.players[kid.id].fp]))
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatal("a sighting was recorded with critters off")
+	}
+	admin.send(M{"t": "chat", "text": "/critters on"})
+	kid.wantChat("let the critters back out")
+	kid.send(M{"t": "spot", "text": "hibiscus", "c": []int{0, 0}, "p": []float64{17, 1, 16}})
+	kid.want("spotted", func(m M) bool { return m["t"] == "spotted" })
 }

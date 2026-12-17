@@ -11,6 +11,8 @@ driftwide/
   server/             Go server (standard library only) + cmd/dwbot test client
   client/             Godot 4.3+ project (open client/project.godot)
   tools/              check_hash.py: proves client and server compute identical worlds
+                      check_species.py: game and server agree on critters and usable pieces
+                      soak.sh: bots fly outward for a while to test far travel and memory
   .github/workflows/  tests the server on every push; builds server downloads for releases
 ```
 
@@ -79,10 +81,22 @@ The server backs up its world automatically every `backup_interval_min` minutes 
 ## Map size: limited only by storage
 
 - Terrain is generated on every client from the server's seed, so it costs the server no storage.
-- The server stores only what players change. Each chunk (32 × 32 m) becomes part of the world the first time someone sails near it. That costs **8 bytes**, plus a small file for any chunk with buildings.
-- When storage runs out, the world stops growing. Places already charted stay. **1 GB ≈ 134 million chunks ≈ 137,000 km²** of explored land and sea.
+- The server stores only what players change. Each chunk (32 × 32 m) becomes part of the world the first time someone sails near it. On top of that, there's a small file for any chunk with buildings or terrain edits.
+- **Charted land costs almost nothing:**
+  - It's stored as one bit per chunk, in tiles of 256 × 256 chunks (about 8 km across), packed into compressed group files of 16 × 16 tiles (about 131 km across).
+  - Ordinary contiguous exploration compresses to a tiny fraction of a bit per chunk: in testing, 4 million charted chunks took 5 KB.
+  - Even the worst case, chunks scattered at random, never costs more than 2 bytes a chunk, because sparse tiles are stored as short lists of positions. So **1 GB always holds at least 537 million chunks (about 550,000 km²)**, and usually vastly more. In practice, buildings fill a disk long before charted land does.
+- **Memory doesn't grow with the world:**
+  - Only the groups players are in are kept in memory, and the next group is read in the background before anyone reaches it.
+  - Groups nobody has used for a minute are dropped once the cache passes 64 MB (`advanced.charted_cache_mb`).
+  - Start-up is instant whatever the world's size.
+  - Compared with the previous format on a 4-million-chunk world: memory went from 151 MB to 0.13 MB, start-up from about a second to under a millisecond, chunk lookups are about 7 times faster, and minimap requests about 4 times faster.
+- **Older worlds convert on their first start.** The old `world/explored.bin` (8 bytes per chunk, all of it held in memory) is converted and kept as `explored.bin.old`. Delete that file once you're happy, to free its space.
+- When storage runs out, the world stops growing. Places already charted stay.
 - `max_storage_mb: 0` means "use the whole disk except `min_free_mb`". You can also set a megabyte cap or a `max_radius_chunks` limit.
 - The coordinate space spans about **±34 million km**, roughly 1,100 times wider than Minecraft's world border.
+- **Health line in the log:** every 10 minutes (`advanced.stats_log_sec`, 0 turns it off) the server logs players online, charted chunks, cached groups, memory and disk use, so you can see at a glance that nothing is creeping up.
+- **Testing far travel:** admins can jump anywhere with `/goto x z` (metres), `/goto x y z` or `/goto chunk cx cy`, for example `/goto 30000000 0` to visit the 30,000 km mark. To test a server under load, `tools/soak.sh 16 10` starts a throwaway server and sends 16 bots flying outward in a star for 10 minutes, printing memory and storage as they go. In testing, 16 bots charted 321,000 chunks in 6 minutes with the server's memory flat at 6–11 MB and 0.05 MB of disk used.
 
 ## The land
 
@@ -155,12 +169,15 @@ Minecraft's Far Lands came from noise evaluated at huge floating-point coordinat
 
 ## No central authority
 
-- **Your identity is a key pair on your own machine** (`user://identity_key.pem`), not an account. Every server knows you by your public key's fingerprint, shown on the title screen. **Back that file up.** Losing it means losing your name, home and builds on every server.
+- **Your identity is a key pair on your own machine** (`user://identity_key.pem`), not an account. Every server knows you by your public key's fingerprint, shown on the title screen. **Back it up:** losing it means losing your name, home and builds on every server.
+  - **Save my key...** on the title screen saves a copy wherever you like (a USB stick, say). Keep it private: anyone with that file can play as you.
+  - **Use a saved key...** loads one, to move to a new computer or play as yourself on a second one. The key it replaces is kept as `identity_key.backup-<time>.pem` in your Driftwide user folder, just in case.
 - **Login** works like this:
   1. The server sends a random nonce.
   2. The client solves a hashcash **proof of work**, SHA-256 bound to the nonce and your key.
-  3. The client signs it with the key (RSA-2048, PKCS#1 v1.5).
+  3. The client signs it with the key (RSA-2048, PKCS#1 v1.5). The signature also covers the server's own certificate.
   4. The server checks both.
+- **Logins can't be relayed.** Because each signature names the server it's for, a malicious server can't pass your login on to another server and get in as you there. Servers from before this change still work with new games, but new servers turn away games from before it, with a message asking the player to update.
 - Difficulty rises automatically when many clients connect at once, so bot floods get expensive.
 - **Spawn point:** admins stand where new players should arrive and type `/setspawn`. It's saved with the world. New players start there, and `/spawn` takes anyone there. `/setspawn reset` returns it to the spawn island at the centre of the world.
 - **Player limit:** `max_players` in the `server` section (default 64). Admins can change it live with `/maxplayers <n>`, which also saves it to `server.json`. Lowering it never kicks anyone; it just stops new joins until there's room. The player list (Tab) and `/who` show how full the server is, for example "3/64 online".
@@ -172,6 +189,12 @@ Minecraft's Far Lands came from noise evaluated at huge floating-point coordinat
   - These use the `time` and `weather` permissions, which only admins have by default. Add them to a role in `permissions.json` to share them, for example with moderators.
   - A plot's own time-of-day setting still applies while you're standing in it.
 - **Each server governs itself.** It can run open or allowlist mode. Admins are listed by fingerprint in `permissions.json` and can use `/kick`, `/ban`, `/unban` and `/announce`.
+- **Staff log:** every staff action (kicks, bans, mutes, role changes, announcements, spawn and time changes, backups, `/goto`, rollbacks, and changes to other people's plots or Spots) is written to `data/admin.log`, one line each with who, what and when. `/log` (or `/log 50`) shows the latest in game.
+- **Griefing cleanup:** the server keeps a history of every build, removal, repaint and terrain edit for 30 days (`advanced.history_days`), in daily files under `data/history`.
+  - `/inspect` (or `/inspect 4` for a 4-chunk radius) shows who built what around you and who changed things in the last week, with the latest changes listed.
+  - `/rollback <name> <time>` undoes everything one player did in that time, anywhere in the world: `/rollback Kai#3fa91c 2h`, or `30m`, `3d`. Add a radius in chunks to only undo what's around you (`/rollback Kai 1d 4`). Their pieces go, what they removed comes back, repaints and terrain edits are reversed.
+  - Anything someone else changed afterwards is left alone, so a rollback never wipes out a friend's repair. You also can't roll back someone who outranks you.
+  - Moderators have `inspect`, `rollback` and `audit` (the staff log) by default.
 - **Names are `nickname#tag`.** The tag is the first 6 characters of your key's fingerprint, so you always look like, for example, `Kai#3fa91c`.
   - Nicknames don't have to be unique, and you can change yours any time with `/name`.
   - Nobody can copy someone else's tag, because `#` isn't allowed in nicknames.
@@ -189,7 +212,7 @@ Every player has a role, and each role is a list of things it's allowed to do. O
 |---|---|
 | `visitor` | chat, change nickname, use a custom avatar, travel (/spot go, /home, /spawn, /tp) |
 | `member` (default for new players) | everything a visitor can, plus shout, fly, build, edit terrain, claim plots, share Spots |
-| `moderator` | everything a member can, plus /kick, /mute, /announce, build and manage plots anywhere, remove anyone's Spots |
+| `moderator` | everything a member can, plus /kick, /mute, /announce, /log, /inspect, /rollback, build and manage plots anywhere, remove anyone's Spots |
 | `admin` | everything. Anyone listed in `"admins"` is always an admin. |
 
 In game:
@@ -215,7 +238,7 @@ Safety rules:
 }
 ```
 
-- **Permissions:** an entry like `"@member"` includes another role's permissions, and `"*"` means everything. The names are `chat shout nick avatar travel fly build terrain claim spot kick mute ban announce build_anywhere manage_spots no_limits setspawn maxplayers backup roles time weather`.
+- **Permissions:** an entry like `"@member"` includes another role's permissions, and `"*"` means everything. The names are `chat shout nick avatar travel fly build terrain claim spot kick mute ban announce build_anywhere manage_spots no_limits setspawn maxplayers backup roles time weather critters goto audit inspect rollback`.
 - **`"default_role"`** chooses what new players get. For example, `"visitor"` makes a look-but-don't-touch server where you promote builders by hand.
 - **Chat tags:** everyone's role shows in front of their name in chat, the Tab player list and `/who`, for example `[Admin] Kai#1a2b3c: welcome!`.
   - Leave `"tag"` out to show the role's own name, or set it to `""` to show none (like `member` above).
@@ -255,19 +278,26 @@ Roles are stored with each player's account in `data/accounts.json`, so they sur
 - **Chat:** typing talks to people within 48 m. Also `/shout`, `/w name`, `/me`, and speech bubbles over heads.
 - **Getting around:** `/sethome` and `/home`, `/spawn`, and `/tp name` + `/accept` to visit friends across a huge world.
 - **Emotes:** `1` wave, `2` dance, `3` sit.
+- **Press F to use things:** sit on benches, chairs, hammocks and beds (move to get up); open and close doors; switch lamps and fires off and on; play the jukebox. Everyone nearby sees doors swing and lamps change, and hears the same tune.
 - **Landmarks:** monoliths, stone circles, great banyans and sunken shrines appear in about 45% of 8 × 8-chunk regions. They glow, and the server verifies you're actually standing at one. The first discoverer's name goes into everyone's journal (`J`).
+- **Collection journal (`J`):** 25 birds, fish, shells and flowers live around the world: shells and crabs on the wet sand, fish in the shallows, flowers inland, birds wheeling overhead. Look at one and press **F** to note it down.
+  - Everybody finds the same critter in the same place, because where they live comes from the world seed.
+  - A couple only come out after dark.
+  - **The rarest ones only live far from the middle of the world:** past 3 km, past 30 km, and one past 300 km. They shimmer a little so you can spot them. Finding a 30 km one, or filling the journal, is announced to the server.
+  - Your journal is kept per server with your account. The server checks you were really there, and really that far out.
+  - **Server owners can turn critters off:** set `"critters": false` in the `world` section of `server.json`, or type `/critters off` in game (admins only by default; it's the `critters` permission). Unlike the generation settings, this can be changed any time, and `/critters on` brings them back. Players' journals are kept either way.
 - **Building:** see the Building section below.
 
 ## Building
 
 Press **B** for build mode and **G** for the catalog.
 
-- **47 pieces in 7 categories:**
-  - Structure: floors, walls, windows, doors, arches, pillars, beams, fences, railings, stairs, ramps, ladders
+- **50 pieces in 7 categories:**
+  - Structure: floors, walls, windows, door frames and doors that open, arches, pillars, beams, fences, railings, stairs, ramps, ladders
   - Roofs: slope, steep, peak, flat, thatch hut, thatch slope
-  - Docks & beach: dock planks and posts, rope bridges, umbrellas, surfboards, hammocks, fire pits
-  - Lights: tiki torches, lantern posts, hanging lanterns (they really light up at night)
-  - Furniture: benches, chairs, tables, beds, shelves, rugs, counters, crates, barrels, potted plants
+  - Docks & beach: dock planks and posts, rope bridges, umbrellas, surfboards, hammocks, fire pits, campfires (fires flicker and crackle)
+  - Lights: tiki torches, lantern posts, hanging lanterns (lamps come on by themselves at dusk)
+  - Furniture: benches, chairs, tables, beds, shelves, rugs, counters, crates, barrels, potted plants, a jukebox with five tunes
   - Nature: palm trees, flower beds, hedges, boulders
   - Signs: post and wall signs with your own text
 - **16 colours** and **rotation in 15° steps.**
@@ -287,6 +317,7 @@ Press **B** for build mode and **G** for the catalog.
     - `name <text>`: a name shown in big letters when people walk in, such as "Kai's Tiki Bar".
     - `build owner|friends|everyone`: who can build. On "everyone" plots visitors can add pieces, but they can't remove yours.
     - `terrain owner|friends|everyone`: who can reshape the land, separately from building.
+    - `use owner|friends|everyone`: who can open doors, switch lamps and fires and play the jukebox (everyone, unless you change it).
     - `time auto|morning|noon|sunset|night`: a fixed time of day while people are inside. The sky eases over in a couple of seconds and goes back when they leave.
     - `radio <stream URL>|off`: an internet radio station. It fades in when people walk into your plot and stops when they leave. Walking between your plots keeps it playing.
   - **Plot radio, for listeners:** Esc → **Plot radio** has three settings:
@@ -377,7 +408,7 @@ Export from Blender as **glTF Binary (.glb)** with everything embedded. The serv
 
 You start in first person; V switches to third person.
 
-WASD move · Shift run · Space jump/swim up · Ctrl dive · Mouse look · Wheel zoom · V first person · T/Enter chat · `/` command · Tab players · J journal · F1 help · Esc free mouse
+WASD move · Shift run · Space jump/swim up · Ctrl dive · Mouse look · Wheel zoom · V first person · F use / sit / note down · T/Enter chat · `/` command · Tab players · J journal · F1 help · Esc free mouse
 
 Getting around: double-tap Space fly · M mini map · O plot panel · Esc menu (settings, Spots, players) · F2 photo mode · F12 screenshot · F3 performance info
 
@@ -391,8 +422,8 @@ Each message is a 4-byte big-endian length followed by a JSON object with a `"t"
 
 | Direction | Messages |
 |---|---|
-| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `terrain`, `chat`, `discover`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
-| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
+| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `use`, `terrain`, `chat`, `discover`, `spot`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
+| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `pstate`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `spotted`, `critters`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
 
 The server is authoritative:
 
@@ -421,6 +452,21 @@ The server is authoritative:
 - A time and weather test passes: times like 14:30, 2pm and noon are understood, members can't change either, setting the time never moves the clock backwards and lands on the right hour, freezing holds the clock and unfreezing carries on from the same moment, and weather changes reach everyone and survive a restart.
 - A config files test passes. Fresh starts write both files in the new layout, edits are read back, a roles table replaces the defaults, and old single-level files are converted with their settings, admins and roles kept (and the original saved as `.old`).
 - A renamed role test passes. Players with the old name get the new role, a missing role falls back to the default, tags follow the role (empty hides, missing shows the name), and the file is written back the same way.
+- Charted land tests pass:
+  - chunks survive a restart, including across group edges, negative coordinates and the far edges of the world
+  - with a tiny memory budget, groups are dropped and reloaded without losing anything
+  - groups players are in are never dropped, and the next one is loaded in the background before they arrive
+  - a crash mid-save or a damaged file never loses or crashes anything
+  - old `explored.bin` worlds convert exactly, once
+  - the storage limit holds exactly, even with worst-case scattered land
+  - an old-versus-new comparison of memory, start-up and speed (`go test -bench .` in `server/` runs the speed benchmarks)
+- A relay test passes: a login signed for one server is refused by another, even with the right nonce and proof of work.
+- A `/goto` and staff log test passes: members can't, coordinates in metres and chunks work, the far edge of the world is refused, and the actions land in `admin.log` and `/log`.
+- An inspect and rollback test passes. A trusted "friend" removes, repaints, builds and digs on someone's plot; `/inspect` reports it all; members can't roll back and nobody can roll back someone above them; `/rollback` restores the removed pieces, the colour and the ground, removes the junk, leaves the piece someone else changed afterwards alone, and is logged.
+- An interactive pieces test passes: doors open and close for everyone, the jukebox goes to the requested tune and keeps it, plain pieces can't be "used", the plot's `use owner` setting keeps visitors out, and you can't use things from across the plot.
+- A critters switch test passes: only admins can use `/critters`, everyone is told, sightings are refused while it's off, and work again once it's back on.
+- A collection journal test passes: sightings are recorded once, made-up species and sightings from too far away are refused, the far-out species can't be logged near the middle and can be 3 km out.
+- A soak run passed: 16 bots flying outward at 150 m/s for 6 minutes (`tools/soak.sh`).
 - A first-admin test passes: the first player becomes admin and it's saved to `permissions.json`, the second player doesn't, and it never happens a second time, even after a restart with the admin list emptied.
 - A world generation test passes: a new world takes its settings from the config (cleaned up to allowed values), a restart with different settings keeps the world's own, and older worlds count as "normal".
 - A plot settings test passes: "everyone" lets visitors build but not remove the owner's pieces, "owner" locks out trusted friends, terrain is separate from building, name, time and radio reach visitors, local and non-http radio addresses are refused, and the "all" option works.
@@ -439,6 +485,5 @@ The server is authoritative:
 
 **Worth adding next:**
 
-- Music.
 - Region-file storage for very large builds.
 - Ed25519 keys once Godot supports them natively.

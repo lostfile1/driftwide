@@ -3,20 +3,21 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 )
 
 // Terrain is generated deterministically from the seed on every client, so
 // the server never stores it. What the server stores is:
-//   - explored.bin: 8 bytes per chunk anyone has ever visited. A chunk only
-//     becomes part of the world when it is first visited AND there is
-//     storage left. Once storage runs out, the unexplored edge turns into a
-//     mist wall: the world is exactly as big as the disk allows.
+//   - charted land (charted.go): one bit per chunk anyone has ever visited,
+//     in tiles that load only where people are. A chunk only becomes part of
+//     the world when it is first visited AND there is storage left. Once
+//     storage runs out, the unexplored edge turns into Uncharted Waters:
+//     the world is exactly as big as the disk allows.
 //   - one gzip'd JSON file per chunk that has building pieces in it.
 
 type Piece struct {
@@ -27,6 +28,7 @@ type Piece struct {
 	C  int        `json:"col"`
 	O  string     `json:"o"`            // owner fingerprint prefix
 	T  string     `json:"tx,omitempty"` // sign text
+	S  int        `json:"s,omitempty"`  // state of interactive pieces (door open, lamp off, jukebox tune)
 }
 
 type ChunkData struct {
@@ -36,13 +38,12 @@ type ChunkData struct {
 }
 
 type Store struct {
-	disk     *Disk
-	dir      string
-	cfg      *Config
-	explored map[int64]struct{}
-	expFile  *os.File
-	cache    map[int64]*ChunkData
-	dirty    map[int64]bool
+	disk    *Disk
+	dir     string
+	cfg     *Config
+	charted *Charted
+	cache   map[int64]*ChunkData
+	dirty   map[int64]bool
 }
 
 func ckey(cx, cy int64) int64 { return cx<<32 | int64(uint32(cy)) }
@@ -52,48 +53,46 @@ func NewStore(disk *Disk, cfg *Config) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "chunks"), 0o755); err != nil {
 		return nil, err
 	}
-	s := &Store{disk: disk, dir: dir, cfg: cfg, explored: map[int64]struct{}{}, cache: map[int64]*ChunkData{}, dirty: map[int64]bool{}}
-	path := filepath.Join(dir, "explored.bin")
-	if b, err := os.ReadFile(path); err == nil {
-		for i := 0; i+8 <= len(b); i += 8 {
-			s.explored[int64(binary.LittleEndian.Uint64(b[i:]))] = struct{}{}
-		}
+	s := &Store{disk: disk, dir: dir, cfg: cfg, cache: map[int64]*ChunkData{}, dirty: map[int64]bool{}}
+	budget := cfg.ChartedCacheMB
+	if budget < 1 {
+		budget = 64
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	ch, err := NewCharted(disk, filepath.Join(dir, "charted"), budget)
 	if err != nil {
 		return nil, err
 	}
-	s.expFile = f
+	if err := ch.migrateExplored(filepath.Join(dir, "explored.bin")); err != nil {
+		return nil, fmt.Errorf("converting explored.bin: %w", err)
+	}
+	s.charted = ch
 	return s, nil
 }
 
-func (s *Store) ExploredCount() int { return len(s.explored) }
+func (s *Store) ExploredCount() int { return int(s.charted.Count()) }
 
-func (s *Store) IsExplored(cx, cy int64) bool {
-	_, ok := s.explored[ckey(cx, cy)]
-	return ok
-}
+func (s *Store) IsExplored(cx, cy int64) bool { return s.charted.Has(cx, cy) }
+
+func (s *Store) ChartedCache() (int, int64) { return s.charted.Cached() }
+
+// KeepNear keeps charted land loaded where players are (see Charted).
+func (s *Store) KeepNear(chunks [][2]int64) { s.charted.KeepNear(chunks) }
 
 // Open reports whether a chunk is part of the world, exploring it if it is
 // new and the server still has room.
 func (s *Store) Open(cx, cy int64) bool {
-	k := ckey(cx, cy)
-	if _, ok := s.explored[k]; ok {
+	if s.charted.Has(cx, cy) {
 		return true
 	}
 	if r := s.cfg.MaxRadiusChunks; r > 0 && (cx > r || cx < -r || cy > r || cy < -r) {
 		return false
 	}
-	if !s.disk.CanGrow(8) {
+	// a charted chunk costs about a bit on disk; count what isn't saved yet,
+	// plus a little headroom so the files can always be written
+	if !s.disk.CanGrow(s.charted.Unsaved() + 4096) {
 		return false
 	}
-	var b [8]byte
-	binary.LittleEndian.PutUint64(b[:], uint64(k))
-	if _, err := s.expFile.Write(b[:]); err != nil {
-		return false
-	}
-	s.disk.Add(8)
-	s.explored[k] = struct{}{}
+	s.charted.Add(cx, cy)
 	return true
 }
 
@@ -200,5 +199,7 @@ func (s *Store) Flush() {
 		}
 		delete(s.dirty, k)
 	}
-	_ = s.expFile.Sync()
+	if err := s.charted.Flush(); err != nil {
+		log.Printf("saving charted land: %v", err)
+	}
 }

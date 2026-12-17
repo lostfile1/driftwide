@@ -42,6 +42,9 @@ type Config struct {
 	LANDiscovery   bool   `json:"lan_discovery"`    // answer "servers on your network" searches
 	AllowPlotRadio bool   `json:"allow_plot_radio"` // plot owners can set an internet radio station
 	DataDir        string `json:"data_dir"`
+	ChartedCacheMB int64  `json:"-"` // memory for charted-land groups before old ones are dropped
+	StatsLogSec    int    `json:"-"` // a stats line in the log this often (0 = never)
+	HistoryDays    int    `json:"-"` // days of edit history kept for /inspect and /rollback
 	MOTD           string `json:"motd"`
 
 	// World size. The world is infinite in principle; it only grows while
@@ -77,6 +80,7 @@ type Config struct {
 	// One full day/night cycle, in real minutes. Everyone on the server
 	// shares the same clock, so sunsets happen together.
 	DayLengthMin float64 `json:"day_length_min"`
+	Critters     bool    `json:"critters"` // birds, fish, shells and flowers for the collection journal
 
 	// Plots: players can claim chunks so only they and friends they trust
 	// can build there. 0 = unlimited.
@@ -100,6 +104,9 @@ func DefaultConfig() Config {
 		WorldGen:           DefaultWorldGen(),
 		AllowPlotRadio:     true,
 		DataDir:            "data",
+		ChartedCacheMB:     64,
+		StatsLogSec:        600,
+		HistoryDays:        30,
 		MOTD:               "Welcome to Driftwide. The world ends only where the disk does.",
 		MaxStorageMB:       0,
 		MinFreeMB:          1024,
@@ -115,6 +122,7 @@ func DefaultConfig() Config {
 		InterestRadius:     8,
 		TLS:                true,
 		DayLengthMin:       40,
+		Critters:           true,
 		MaxClaimsPerPlayer: 64,
 		MaxPiecesPerPlayer: 20000,
 		MaxSpotsPerPlayer:  10,
@@ -133,7 +141,7 @@ func DefaultConfig() Config {
 			ViewRadius:        5,
 			SayRadius:         48,
 			MaxSpeed:          28,
-			PieceTypes:        47,
+			PieceTypes:        50,
 			Colors:            16,
 			RotSteps:          24,
 			TextPieces:        []int{45, 46},

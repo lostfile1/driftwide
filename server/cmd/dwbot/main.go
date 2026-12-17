@@ -21,9 +21,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"math/bits"
 	"net"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -90,6 +92,10 @@ func main() {
 	script := flag.Bool("script", false, "run the self-test script")
 	useTLS := flag.Bool("tls", true, "connect with TLS")
 	pinFile := flag.String("pin", "", "file holding the pinned server certificate (trust on first use)")
+	explore := flag.Float64("explore", -1, "fly outward in this direction (degrees, 0 = east, 90 = south) instead of idling")
+	speed := flag.Float64("speed", 20, "explore speed in metres per second")
+	minutes := flag.Float64("minutes", 5, "how long to explore")
+	quiet := flag.Bool("quiet", false, "don't print every message received")
 	flag.Parse()
 
 	var key *rsa.PrivateKey
@@ -161,13 +167,23 @@ func main() {
 		}
 	}
 	log.Printf("PoW %d bits solved in %v (counter %d)", diff, time.Since(t0), counter)
+	// sign for this server: its certificate (which TLS verified) is part of
+	// what's signed, so the login can't be relayed to another server
+	var serverID []byte
+	if cert, _ := hello["cert"].(string); cert != "" {
+		if blk, _ := pem.Decode([]byte(cert)); blk != nil {
+			sum := sha256.Sum256(blk.Bytes)
+			serverID = sum[:]
+		}
+	}
 	dg := sha256.New()
-	dg.Write([]byte("DW1"))
+	dg.Write([]byte("DW2"))
 	dg.Write(nonce)
 	dg.Write(fp[:])
 	dg.Write(cb[:])
+	dg.Write(serverID)
 	sig, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, dg.Sum(nil))
-	writeMsg(nc, M{"t": "auth", "pub": pubPEM, "name": *name, "counter": counter, "sig": base64.StdEncoding.EncodeToString(sig)})
+	writeMsg(nc, M{"t": "auth", "av": 2, "pub": pubPEM, "name": *name, "counter": counter, "sig": base64.StdEncoding.EncodeToString(sig)})
 
 	w, err := readMsg(r)
 	if err != nil {
@@ -178,12 +194,26 @@ func main() {
 	}
 	log.Printf("welcome: name=%v fp=%v seed=%v spawn=%v time=%v day_len=%v", w["name"], w["fp"], w["seed"], w["spawn"], w["time"], w["day_len"])
 
+	var posMu sync.Mutex
+	var pulledTo []float64 // set when the server teleports us
 	go func() {
 		for {
 			m, err := readMsg(r)
 			if err != nil {
 				log.Printf("disconnected: %v", err)
 				os.Exit(0)
+			}
+			if m["t"] == "teleport" {
+				c, _ := m["c"].([]any)
+				pp, _ := m["p"].([]any)
+				if len(c) == 2 && len(pp) == 3 {
+					posMu.Lock()
+					pulledTo = []float64{c[0].(float64)*32 + pp[0].(float64), c[1].(float64)*32 + pp[2].(float64)}
+					posMu.Unlock()
+				}
+			}
+			if *quiet {
+				continue
 			}
 			switch m["t"] {
 			case "chunk":
@@ -202,6 +232,62 @@ func main() {
 			}
 		}
 	}()
+
+	if *explore >= 0 {
+		// fly in a straight line, as a player would, 10 updates a second
+		ang := *explore * math.Pi / 180
+		dx, dz := math.Cos(ang), math.Sin(ang)
+		x, z := 16.0, 16.0
+		start, last := time.Now(), time.Now()
+		// like the game: ask for every chunk within view (radius 5) as we move;
+		// that's what charts new land
+		asked := map[[2]int64]bool{}
+		const view = 5
+		end := start.Add(time.Duration(*minutes * float64(time.Minute)))
+		tick := time.NewTicker(100 * time.Millisecond)
+		for now := range tick.C {
+			if now.After(end) {
+				break
+			}
+			posMu.Lock()
+			if pulledTo != nil {
+				x, z = pulledTo[0], pulledTo[1]
+				pulledTo = nil
+			}
+			posMu.Unlock()
+			x += dx * *speed * 0.1
+			z += dz * *speed * 0.1
+			cx, cz := math.Floor(x/32), math.Floor(z/32)
+			writeMsg(nc, M{"t": "state", "c": []int64{int64(cx), int64(cz)}, "p": []float64{x - cx*32, 60, z - cz*32}, "yaw": ang, "anim": 8})
+			here := [2]int64{int64(cx), int64(cz)}
+			var want [][2]int64
+			for ddx := int64(-view); ddx <= view; ddx++ {
+				for ddz := int64(-view); ddz <= view; ddz++ {
+					c := [2]int64{here[0] + ddx, here[1] + ddz}
+					if !asked[c] {
+						asked[c] = true
+						want = append(want, c)
+					}
+				}
+			}
+			for k := range asked {
+				if max(abs64(k[0]-here[0]), abs64(k[1]-here[1])) > view+2 {
+					delete(asked, k)
+				}
+			}
+			for len(want) > 0 {
+				n := min(len(want), 128)
+				writeMsg(nc, M{"t": "chunks", "chunks": want[:n]})
+				want = want[n:]
+			}
+			if now.Sub(last) > 30*time.Second {
+				last = now
+				log.Printf("explore: %.1f km out after %v", math.Hypot(x, z)/1000, now.Sub(start).Round(time.Second))
+			}
+		}
+		log.Printf("explore done: %.1f km out", math.Hypot(x, z)/1000)
+		return
+	}
 
 	if !*script {
 		for {
@@ -239,4 +325,11 @@ func main() {
 	writeMsg(nc, M{"t": "chat", "text": "/kick Someone"})
 	time.Sleep(800 * time.Millisecond)
 	log.Printf("script done")
+}
+
+func abs64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

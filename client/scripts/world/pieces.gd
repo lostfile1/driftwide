@@ -1,5 +1,5 @@
 class_name Pieces
-## The building catalog: 47 pieces in 7 categories. Each piece is described
+## The building catalog: 50 pieces in 7 categories. Each piece is described
 ## as a few simple shapes and built into a low-poly, vertex-coloured mesh.
 ## Origin = bottom centre. Walls run along X and are 0.2 m thick in Z.
 ##
@@ -27,6 +27,10 @@ const FLAME := Color(1.6, 1.1, 0.35)
 const WARM := Color(1.0, 0.72, 0.38)
 
 # Each entry: name, category index, size (for snapping), parts, optional light / text.
+# Optional "use": what pressing F does ("door" swings open, "light" and "fire"
+# switch off and on, "jukebox" cycles tunes); the server keeps the state.
+# Optional "seat": spots you can sit on (press F), in the piece's own space;
+# the sitter faces -Z.
 # Part shapes: ["box", min, max, colour], ["prism", from, to, r_from, r_to, sides, colour],
 # ["wedge", min, max, colour] (rises toward +Z), ["wedge_back", min, max, colour] (rises toward -Z),
 # ["cone", base_centre, radius, height, sides, colour], ["blob", centre, radii, colour],
@@ -93,26 +97,26 @@ static var CATALOG := [
 	{"name": "Beach Umbrella", "cat": 2, "size": Vector3(2.4, 2.4, 2.4), "parts": [
 		["prism", Vector3.ZERO, Vector3(0, 2.2, 0), 0.04, 0.04, 4, Color(0.95, 0.95, 0.9)], ["cone", Vector3(0, 1.9, 0), 1.2, 0.5, 8, 1.0]]},
 	{"name": "Surfboard", "cat": 2, "size": Vector3(0.6, 2.0, 0.15), "parts": [["blob", Vector3(0, 1.0, 0), Vector3(0.28, 1.0, 0.06), 1.0]]},
-	{"name": "Hammock", "cat": 2, "size": Vector3(3.2, 1.6, 1), "parts": [
+	{"name": "Hammock", "cat": 2, "size": Vector3(3.2, 1.6, 1), "seat": [Vector3(0, 0.72, 0)], "parts": [
 		["prism", Vector3(-1.6, 0, 0), Vector3(-1.6, 1.6, 0), 0.08, 0.07, 5, WOOD], ["prism", Vector3(1.6, 0, 0), Vector3(1.6, 1.6, 0), 0.08, 0.07, 5, WOOD],
 		["hammock", 1.0]]},
-	{"name": "Fire Pit", "cat": 2, "size": Vector3(1.4, 0.6, 1.4), "light": [Vector3(0, 0.8, 0), WARM, 10.0], "parts": [["firepit"]]},
+	{"name": "Fire Pit", "cat": 2, "size": Vector3(1.4, 0.6, 1.4), "use": "fire", "light": [Vector3(0, 0.8, 0), WARM, 10.0], "parts": [["firepit"]]},
 	# --- Lights (28-30)
-	{"name": "Tiki Torch", "cat": 3, "size": Vector3(0.3, 2.4, 0.3), "light": [Vector3(0, 2.4, 0), WARM, 9.0], "parts": [
+	{"name": "Tiki Torch", "cat": 3, "size": Vector3(0.3, 2.4, 0.3), "use": "fire", "light": [Vector3(0, 2.4, 0), WARM, 9.0], "parts": [
 		["prism", Vector3.ZERO, Vector3(0, 1.9, 0), 0.07, 0.06, 5, WOOD], ["prism", Vector3(0, 1.9, 0), Vector3(0, 2.2, 0), 0.12, 0.14, 6, 1.0],
 		["blob", Vector3(0, 2.35, 0), Vector3(0.12, 0.2, 0.12), FLAME]]},
-	{"name": "Lantern Post", "cat": 3, "size": Vector3(0.4, 2.3, 0.4), "light": [Vector3(0, 2.0, 0), WARM, 10.0], "parts": [
+	{"name": "Lantern Post", "cat": 3, "size": Vector3(0.4, 2.3, 0.4), "use": "light", "light": [Vector3(0, 2.0, 0), WARM, 10.0], "parts": [
 		["box", Vector3(-0.06, 0, -0.06), Vector3(0.06, 1.8, 0.06), 1.0], ["box", Vector3(-0.17, 1.8, -0.17), Vector3(0.17, 2.2, 0.17), FLAME * 0.8],
 		["box", Vector3(-0.2, 2.2, -0.2), Vector3(0.2, 2.3, 0.2), 1.0]]},
-	{"name": "Hanging Lantern", "cat": 3, "size": Vector3(0.4, 0.8, 0.4), "light": [Vector3(0, 0.25, 0), WARM, 8.0], "parts": [
+	{"name": "Hanging Lantern", "cat": 3, "size": Vector3(0.4, 0.8, 0.4), "use": "light", "light": [Vector3(0, 0.25, 0), WARM, 8.0], "parts": [
 		["box", Vector3(-0.015, 0.45, -0.015), Vector3(0.015, 0.8, 0.015), Color(0.2, 0.2, 0.2)],
 		["box", Vector3(-0.15, 0.05, -0.15), Vector3(0.15, 0.45, 0.15), FLAME * 0.8], ["box", Vector3(-0.18, 0.4, -0.18), Vector3(0.18, 0.48, 0.18), 1.0],
 		["box", Vector3(-0.18, 0, -0.18), Vector3(0.18, 0.06, 0.18), 1.0]]},
 	# --- Furniture (31-40)
-	{"name": "Bench", "cat": 4, "size": Vector3(1.8, 0.5, 0.5), "parts": [
+	{"name": "Bench", "cat": 4, "size": Vector3(1.8, 0.5, 0.5), "seat": [Vector3(-0.45, 0.5, 0), Vector3(0.45, 0.5, 0)], "parts": [
 		["box", Vector3(-0.9, 0.4, -0.25), Vector3(0.9, 0.5, 0.25), 1.0],
 		["box", Vector3(-0.8, 0, -0.2), Vector3(-0.68, 0.4, 0.2), 0.8], ["box", Vector3(0.68, 0, -0.2), Vector3(0.8, 0.4, 0.2), 0.8]]},
-	{"name": "Chair", "cat": 4, "size": Vector3(0.6, 1.0, 0.6), "parts": [
+	{"name": "Chair", "cat": 4, "size": Vector3(0.6, 1.0, 0.6), "seat": [Vector3(0, 0.5, -0.03)], "parts": [
 		["box", Vector3(-0.3, 0.42, -0.3), Vector3(0.3, 0.5, 0.3), 1.0], ["box", Vector3(-0.3, 0.5, 0.22), Vector3(0.3, 1.0, 0.3), 1.0],
 		["box", Vector3(-0.28, 0, -0.28), Vector3(-0.22, 0.42, -0.22), 0.8], ["box", Vector3(0.22, 0, -0.28), Vector3(0.28, 0.42, -0.22), 0.8],
 		["box", Vector3(-0.28, 0, 0.22), Vector3(-0.22, 0.42, 0.28), 0.8], ["box", Vector3(0.22, 0, 0.22), Vector3(0.28, 0.42, 0.28), 0.8]]},
@@ -120,7 +124,7 @@ static var CATALOG := [
 		["box", Vector3(-0.8, 0.72, -0.5), Vector3(0.8, 0.8, 0.5), 1.0],
 		["box", Vector3(-0.72, 0, -0.42), Vector3(-0.64, 0.72, -0.34), 0.8], ["box", Vector3(0.64, 0, -0.42), Vector3(0.72, 0.72, -0.34), 0.8],
 		["box", Vector3(-0.72, 0, 0.34), Vector3(-0.64, 0.72, 0.42), 0.8], ["box", Vector3(0.64, 0, 0.34), Vector3(0.72, 0.72, 0.42), 0.8]]},
-	{"name": "Bed", "cat": 4, "size": Vector3(1.2, 0.6, 2.1), "parts": [
+	{"name": "Bed", "cat": 4, "size": Vector3(1.2, 0.6, 2.1), "seat": [Vector3(0, 0.5, -0.85)], "parts": [
 		["box", Vector3(-0.6, 0, -1.05), Vector3(0.6, 0.3, 1.05), WOOD], ["box", Vector3(-0.55, 0.3, -1.0), Vector3(0.55, 0.5, 1.0), 1.0],
 		["box", Vector3(-0.4, 0.5, 0.65), Vector3(0.4, 0.62, 0.95), Color(0.97, 0.97, 0.95)]]},
 	{"name": "Shelf", "cat": 4, "size": Vector3(1.2, 1.8, 0.4), "parts": [
@@ -155,6 +159,18 @@ static var CATALOG := [
 		["box", Vector3(-0.05, 0, -0.035), Vector3(0.05, 1.22, 0.035), WOOD], ["box", Vector3(-0.6, 1.15, -0.05), Vector3(0.6, 1.75, 0.05), 1.0]]},
 	{"name": "Wall Sign", "cat": 6, "size": Vector3(1.2, 0.6, 0.06), "text": [Vector3(0, 0.3, 0.04), 0.0, Vector2(1.06, 0.5)], "parts": [
 		["box", Vector3(-0.6, 0, -0.03), Vector3(0.6, 0.6, 0.03), 1.0]]},
+	# --- Interactive (47-49), added later so older pieces keep their numbers
+	# A door fills the opening of a Door Frame and swings on its left edge.
+	{"name": "Door", "cat": 0, "size": Vector3(1.0, 2.1, 0.1), "use": "door", "parts": [
+		["box", Vector3(-0.49, 0, -0.045), Vector3(0.49, 2.08, 0.045), 1.0],
+		["box", Vector3(-0.47, 0.3, -0.055), Vector3(0.47, 0.4, 0.055), 0.8], ["box", Vector3(-0.47, 1.68, -0.055), Vector3(0.47, 1.78, 0.055), 0.8],
+		["box", Vector3(0.3, 0.98, -0.09), Vector3(0.38, 1.06, 0.09), Color(0.22, 0.2, 0.18)]]},
+	{"name": "Jukebox", "cat": 4, "size": Vector3(0.9, 1.5, 0.6), "use": "jukebox", "light": [Vector3(0, 0.9, -0.6), Color(1.0, 0.55, 0.85), 4.0], "parts": [
+		["box", Vector3(-0.45, 0, -0.3), Vector3(0.45, 1.2, 0.3), 1.0], ["blob", Vector3(0, 1.2, 0), Vector3(0.45, 0.3, 0.3), 1.0],
+		["box", Vector3(-0.34, 0.56, -0.32), Vector3(0.34, 1.08, -0.3), Color(1.5, 0.8, 1.25)],
+		["box", Vector3(-0.42, 1.12, -0.33), Vector3(0.42, 1.18, -0.3), FLAME * 0.9],
+		["box", Vector3(-0.3, 0.12, -0.32), Vector3(0.3, 0.46, -0.3), Color(0.15, 0.12, 0.1)]]},
+	{"name": "Campfire", "cat": 2, "size": Vector3(1.2, 1.0, 1.2), "use": "fire", "light": [Vector3(0, 0.7, 0), WARM, 10.0], "parts": [["campfire"]]},
 ]
 
 static var _cache := {}
@@ -190,8 +206,20 @@ static func _col(spec, c: Color) -> Color:
 	return c * float(spec)
 
 
-static func mesh(kind: int, color_idx: int) -> ArrayMesh:
-	var key := kind * 100 + color_idx
+## True when a piece in state `s` is switched off (lamp or fire out, jukebox silent).
+static func is_off(kind: int, s: int) -> bool:
+	match str(def(kind).get("use", "")):
+		"jukebox":
+			return s == 0
+		"light", "fire":
+			return s == 1
+	return false
+
+
+## The piece's mesh; `off` darkens its glowing parts (anything brighter than
+## white, like flames and lamp glass) to cold embers.
+static func mesh(kind: int, color_idx: int, off: bool = false) -> ArrayMesh:
+	var key := (kind * 100 + color_idx) * 2 + (1 if off else 0)
 	if _cache.has(key):
 		return _cache[key]
 	PropMeshes.ensure()
@@ -201,7 +229,16 @@ static func mesh(kind: int, color_idx: int) -> ArrayMesh:
 	for part in def(kind)["parts"]:
 		_part(st, part, c)
 	st.index()
-	var m := st.commit()
+	# (the colours are read before they go to the GPU, where they're clamped)
+	var arrays := st.commit_to_arrays()
+	if off:
+		var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for i in cols.size():
+			if cols[i].r > 1.0:
+				cols[i] = Color(0.16, 0.12, 0.1)
+		arrays[Mesh.ARRAY_COLOR] = cols
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	_cache[key] = m
 	return m
 
@@ -261,6 +298,16 @@ static func _part(st: SurfaceTool, p: Array, c: Color) -> void:
 			PropMeshes.prism(st, Vector3(-0.35, 0.08, -0.1), Vector3(0.35, 0.2, 0.1), 0.06, 0.06, 5, WOOD, WOOD)
 			PropMeshes.prism(st, Vector3(-0.1, 0.08, -0.35), Vector3(0.1, 0.2, 0.35), 0.06, 0.06, 5, WOOD, WOOD)
 			PropMeshes.blob(st, Vector3(0, 0.35, 0), Vector3(0.18, 0.3, 0.18), FLAME, 2)
+		"campfire":
+			for i in 7:
+				var a := TAU * i / 7.0
+				PropMeshes.blob(st, Vector3(cos(a) * 0.5, 0.09, sin(a) * 0.5), Vector3(0.14, 0.1, 0.14), STONE * (0.85 + 0.1 * (i % 2)), i + 11)
+			for i in 4:
+				var a := TAU * i / 4.0 + 0.4
+				PropMeshes.prism(st, Vector3(cos(a) * 0.38, 0.03, sin(a) * 0.38), Vector3(cos(a) * 0.05, 0.72, sin(a) * 0.05),
+					0.06, 0.04, 5, WOOD * (0.9 + 0.1 * (i % 2)), WOOD)
+			PropMeshes.blob(st, Vector3(0, 0.28, 0), Vector3(0.2, 0.3, 0.2), FLAME, 4)
+			PropMeshes.blob(st, Vector3(0, 0.55, 0), Vector3(0.1, 0.18, 0.1), Color(1.8, 1.4, 0.5), 5)
 		"flowerbed":
 			box(st, Vector3(-1, 0, -0.5), Vector3(1, 0.2, 0.5), WOOD)
 			box(st, Vector3(-0.95, 0.2, -0.45), Vector3(0.95, 0.24, 0.45), Color(0.3, 0.2, 0.12))
@@ -304,17 +351,18 @@ static func fit_font_size(text: String, area: Vector2) -> int:
 	return TEXT_SIZES[TEXT_SIZES.size() - 1]
 
 
-static func make_node(kind: int, color_idx: int, rot: int, text: String = "") -> StaticBody3D:
+static func make_node(kind: int, color_idx: int, rot: int, text: String = "", s: int = 0) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	var mi := MeshInstance3D.new()
 	mi.name = "Mesh"
-	mi.mesh = mesh(kind, color_idx)
+	mi.mesh = mesh(kind, color_idx, is_off(kind, s))
 	mi.material_override = PS2Mat.foliage
 	body.add_child(mi)
 	var cs := CollisionShape3D.new()
 	var tm: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
 	tm.backface_collision = true
 	cs.shape = tm
+	cs.name = "Shape"
 	body.add_child(cs)
 	body.rotation.y = rot_to_yaw(rot)
 	var d := def(kind)
@@ -325,7 +373,17 @@ static func make_node(kind: int, color_idx: int, rot: int, text: String = "") ->
 		light.light_color = li[1]
 		light.omni_range = li[2]
 		light.light_energy = 1.4
+		light.name = "Light"
+		light.visible = not is_off(kind, s)
+		light.set_meta("base", light.light_energy)
 		body.add_child(light)
+		body.add_to_group("piece_light")
+	if str(d.get("use", "")) in ["fire", "jukebox"]:
+		body.add_to_group("piece_sound")
+	if str(d.get("use", "")) == "door":
+		body.set_meta("door", float(s))
+		if s == 1:
+			_set_door(body, 1.0)
 	if d.has("text") and text != "":
 		var tx: Array = d["text"]
 		var area: Vector2 = tx[2] if tx.size() > 2 else Vector2(1.0, 0.5)
@@ -347,3 +405,53 @@ static func make_node(kind: int, color_idx: int, rot: int, text: String = "") ->
 		back.rotation.y = PI
 		body.add_child(back)
 	return body
+
+
+# ------------------------------------------------------------ interactive pieces
+
+## Door swing: 0 = closed, 1 = open (90 degrees, hinged on the left edge).
+static func _set_door(body: Node3D, amount: float) -> void:
+	var b := Basis(Vector3.UP, amount * PI * 0.5)
+	var hinge := Vector3(-0.5, 0, 0)
+	var t := Transform3D(b, hinge - b * hinge)
+	for n in ["Mesh", "Shape"]:
+		var ch := body.get_node_or_null(n) as Node3D
+		if ch:
+			ch.transform = t
+
+
+## Shows a new state on a piece that's already in the world.
+static func apply_state(body: Node3D, kind: int, color_idx: int, s: int, animate: bool) -> void:
+	var d := def(kind)
+	match str(d.get("use", "")):
+		"door":
+			var from := float(body.get_meta("door", 1.0 - float(s)))
+			var to := float(s)
+			body.set_meta("door", to)
+			if animate:
+				var tw := body.create_tween()
+				tw.tween_method(func(v: float) -> void: _set_door(body, v), from, to, 0.35) \
+					.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			else:
+				_set_door(body, to)
+		_:
+			var off := is_off(kind, s)
+			var mi := body.get_node_or_null("Mesh") as MeshInstance3D
+			if mi:
+				mi.mesh = mesh(kind, color_idx, off)
+			var li := body.get_node_or_null("Light") as OmniLight3D
+			if li:
+				li.visible = not off
+
+
+## The seat spot (in the piece's own space) nearest to `local_pos`, or null.
+static func nearest_seat(kind: int, local_pos: Vector3):
+	var seats: Array = def(kind).get("seat", [])
+	var best = null
+	var best_d := INF
+	for sp in seats:
+		var dd := (sp as Vector3).distance_squared_to(local_pos)
+		if dd < best_d:
+			best_d = dd
+			best = sp
+	return best

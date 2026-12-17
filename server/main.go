@@ -63,6 +63,7 @@ func main() {
 	if cfg.LANDiscovery {
 		go hub.lanLoop()
 	}
+	go hub.statsLoop()
 	go hub.tickLoop()
 	go hub.flushLoop()
 	go hub.backupLoop()

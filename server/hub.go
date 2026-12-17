@@ -50,10 +50,10 @@ type Player struct {
 
 	up *upload
 
-	chunkBucket, buildBucket, pasteBucket, chatBucket, shoutBucket, terrainBucket, nameBucket *Bucket
-	travelBucket, mapBucket                                                                   *Bucket
-	avatarBucket, avatarGetBucket, miscBucket                                                 *Bucket
-	strikes                                                                                   int
+	chunkBucket, buildBucket, pasteBucket, chatBucket, shoutBucket, terrainBucket, nameBucket, useBucket *Bucket
+	travelBucket, mapBucket                                                                              *Bucket
+	avatarBucket, avatarGetBucket, miscBucket                                                            *Bucket
+	strikes                                                                                              int
 }
 
 func (p *Player) notice(text string) {
@@ -64,6 +64,7 @@ type Hub struct {
 	mu      sync.Mutex
 	cfg     Config
 	disk    *Disk
+	hist    *History
 	store   *Store
 	rec     *Records
 	seed    uint32
@@ -88,6 +89,7 @@ func NewHub(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	h := &Hub{cfg: cfg, disk: disk, players: map[int]*Player{}, nextID: 1, ipConns: map[string]int{}}
+	h.hist = NewHistory(cfg.DataDir, h.disk, cfg.HistoryDays)
 	h.rec = LoadRecords(disk, cfg.DataDir)
 	h.spots = loadSpots(cfg.DataDir)
 	h.store, err = NewStore(disk, &h.cfg)
@@ -208,7 +210,7 @@ func (h *Hub) serveConn(nc net.Conn) {
 	nonce := make([]byte, 16)
 	_, _ = rand.Read(nonce)
 	bits := h.powBits()
-	c.Send(M{"t": "hello", "v": 1, "server": h.cfg.ServerName, "nonce": encodeB64(nonce), "bits": bits, "cert": h.certPEM})
+	c.Send(M{"t": "hello", "v": 2, "server": h.cfg.ServerName, "nonce": encodeB64(nonce), "bits": bits, "cert": h.certPEM})
 
 	deny := func(reason string) {
 		c.Send(M{"t": "denied", "reason": reason})
@@ -236,7 +238,11 @@ func (h *Hub) serveConn(nc net.Conn) {
 		deny("proof of work is invalid")
 		return
 	}
-	if err := verifyAuth(pub, nonce, fpRaw[:], in.Counter, in.Sig); err != nil {
+	if in.AV < 2 {
+		deny("this server needs a newer version of Driftwide (please update your game)")
+		return
+	}
+	if err := verifyAuth(pub, nonce, fpRaw[:], in.Counter, serverIDOf(h.certPEM), in.Sig); err != nil {
 		deny("signature is invalid")
 		return
 	}
@@ -335,7 +341,7 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 	p := &Player{
 		id: h.nextID, fp: fp, short: fp[:16], name: Display(acct.Name, fp), nick: acct.Name, conn: c, admin: admin, role: role, perms: perms,
 		color: int(fp[0]) % 8, avatar: acct.Avatar, moved: time.Now(),
-		chunkBucket: NewBucket(60, 300), buildBucket: NewBucket(10, 30), travelBucket: NewBucket(0.2, 2), mapBucket: NewBucket(0.5, 3), nameBucket: NewBucket(1.0/20, 2), terrainBucket: NewBucket(3000, 6000), pasteBucket: NewBucket(40, 512), chatBucket: NewBucket(1, 6),
+		chunkBucket: NewBucket(60, 300), buildBucket: NewBucket(10, 30), useBucket: NewBucket(4, 8), travelBucket: NewBucket(0.2, 2), mapBucket: NewBucket(0.5, 3), nameBucket: NewBucket(1.0/20, 2), terrainBucket: NewBucket(3000, 6000), pasteBucket: NewBucket(40, 512), chatBucket: NewBucket(1, 6),
 		shoutBucket: NewBucket(0.1, 2), avatarBucket: NewBucket(1.0/30, 2), avatarGetBucket: NewBucket(2, 20),
 		miscBucket: NewBucket(4, 10),
 	}
@@ -361,7 +367,7 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 	c.Send(M{
 		"t": "welcome", "id": p.id, "fp": fp[:16], "name": p.name, "nick": p.nick, "tag": fp[:6], "seed": h.seed,
 		"server": h.cfg.ServerName, "motd": h.cfg.MOTD, "admin": admin, "role": role, "perms": permList(perms), "color": p.color,
-		"spawn": M{"c": p.chunk, "p": p.pos}, "limits": h.cfg.Limits, "journal": journal,
+		"spawn": M{"c": p.chunk, "p": p.pos}, "limits": h.cfg.Limits, "journal": journal, "seen": seenList(acct), "critters": h.cfg.Critters,
 		"avatar": p.avatar, "max_radius": h.cfg.MaxRadiusChunks,
 		"time": h.worldTime(), "frozen": h.rec.Meta.TimeFrozen, "weather": h.rec.Meta.Weather, "day_len": h.cfg.DayLengthMin * 60, "spots": h.spotList(), "max_players": h.cfg.MaxPlayers,
 		"pre": h.cfg.prefixFor(role).Tag, "pc": h.cfg.prefixFor(role).Color,
@@ -442,6 +448,8 @@ func (h *Hub) handle(p *Player, in *In) {
 		h.onBuildMany(p, in)
 	case "paint":
 		h.onPaint(p, in)
+	case "use":
+		h.onUse(p, in)
 	case "terrain":
 		h.onTerrain(p, in)
 	case "travel":
@@ -454,6 +462,8 @@ func (h *Hub) handle(p *Player, in *In) {
 		}
 	case "discover":
 		h.onDiscover(p, in)
+	case "spot":
+		h.onSpot(p, in)
 	case "blackout":
 		// stamina ran out in Uncharted Waters: wash ashore at the last charted spot
 		if p.miscBucket.Allow(1) {
@@ -585,8 +595,18 @@ func (h *Hub) onDiscover(p *Player, in *In) {
 
 func (h *Hub) tickLoop() {
 	t := time.NewTicker(100 * time.Millisecond)
+	tick := 0
 	for range t.C {
 		h.mu.Lock()
+		tick++
+		if tick%10 == 0 {
+			// once a second: keep charted land loaded around everyone
+			near := make([][2]int64, 0, len(h.players))
+			for _, p := range h.players {
+				near = append(near, p.chunk)
+			}
+			h.store.KeepNear(near)
+		}
 		r := int64(h.cfg.InterestRadius)
 		for _, p := range h.players {
 			var list [][]any
@@ -615,6 +635,7 @@ func (h *Hub) Flush() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.store.Flush()
+	h.hist.Flush()
 	h.rec.Save()
 }
 

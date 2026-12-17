@@ -471,6 +471,18 @@ func on_piece(msg: Dictionary) -> void:
 		chunks[c].add_piece(p, true)
 
 
+func on_pstate(msg: Dictionary) -> void:
+	var cc: Array = msg["c"]
+	var c := Vector2i(int(cc[0]), int(cc[1]))
+	var id := int(msg["id"])
+	var s := int(msg.get("s", 0))
+	for p in pieces.get(c, []):
+		if int(p["id"]) == id:
+			p["s"] = s
+	if chunks.has(c):
+		chunks[c].set_piece_state(id, s)
+
+
 func on_repaint(msg: Dictionary) -> void:
 	var cc: Array = msg["c"]
 	var c := Vector2i(int(cc[0]), int(cc[1]))

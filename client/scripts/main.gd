@@ -35,6 +35,10 @@ var post: ShaderMaterial
 var spots: Array = []
 var max_players := 0
 var spot_markers: SpotMarkers
+var interact: Interactive
+var wildlife: Wildlife
+var seen: Array = []         # collection journal: species ids you've noted down
+var critters_on := true      # the server's "critters" setting
 var _last_plot := ""
 var sun: DirectionalLight3D
 var env: Environment
@@ -170,6 +174,16 @@ func _ready() -> void:
 	ui.travel_spot.connect(func(id: int) -> void:
 		net.send({"t": "travel", "id": id})
 		_resume())
+	ui.export_key.connect(func(path: String) -> void:
+		var err := identity.export_to(path)
+		ui.set_status(err if err != "" else "Key saved to %s. Anyone with that file can play as you, so keep it private." % path))
+	ui.import_key.connect(func(path: String) -> void:
+		var err := identity.import_from(path)
+		if err != "":
+			ui.set_status(err)
+			return
+		_show_title()
+		ui.set_status("You're now using the saved key (%s...). Your previous key was backed up in the game's user folder." % identity.fp_hex.left(12)))
 	ui.reconnect_pressed.connect(func() -> void:
 		if _last_join.size() != 4:
 			return
@@ -202,7 +216,7 @@ func _setup_input() -> void:
 		"move_right": [KEY_D, KEY_RIGHT], "jump": [KEY_SPACE], "sprint": [KEY_SHIFT], "dive": [KEY_CTRL],
 		"build_toggle": [KEY_B], "next_piece": [KEY_E], "prev_piece": [KEY_Q], "rotate_piece": [KEY_R],
 		"color_piece": [KEY_C], "chat": [KEY_T, KEY_ENTER], "players": [KEY_TAB], "journal": [KEY_J],
-		"help": [KEY_F1], "emote_wave": [KEY_1], "emote_dance": [KEY_2], "emote_sit": [KEY_3],
+		"help": [KEY_F1], "emote_wave": [KEY_1], "emote_dance": [KEY_2], "emote_sit": [KEY_3], "use": [KEY_F],
 		"camera_toggle": [KEY_V], "command": [KEY_SLASH],
 		"grid_cycle": [KEY_N], "build_raise": [KEY_PAGEUP], "build_lower": [KEY_PAGEDOWN], "undo": [KEY_Z],
 		"tool_paint": [KEY_P], "tool_select": [KEY_K], "tool_paste": [KEY_L], "catalog": [KEY_G],
@@ -407,6 +421,9 @@ func _on_welcome(msg: Dictionary) -> void:
 	var sr = msg.get("roles", [])
 	server_roles = sr if sr is Array else []
 	journal = msg.get("journal", [])
+	var sn = msg.get("seen", [])
+	seen = sn if sn is Array else []
+	critters_on = bool(msg.get("critters", true))
 	world.clear_all()
 	world.origin = Vector2i.ZERO
 	world.setup(int(msg["seed"]), net, int(limits.get("view_radius", 5)))
@@ -466,6 +483,30 @@ func _on_welcome(msg: Dictionary) -> void:
 	terrain.changed.connect(_refresh_mode_label)
 	terrain.say.connect(func(t: String) -> void: ui.add_chat("sys", "", t))
 	add_child(terrain)
+
+	if interact:
+		interact.queue_free()
+	interact = Interactive.new()
+	interact.world = world
+	interact.player = player
+	interact.net = net
+	interact.ui = ui
+	interact.sky = sky
+	interact.my_id = my_id
+	if wildlife:
+		wildlife.clear()
+		wildlife.queue_free()
+	wildlife = Wildlife.new()
+	wildlife.world = world
+	wildlife.player = player
+	wildlife.net = net
+	wildlife.sky = sky
+	for id in seen:
+		wildlife.seen[str(id)] = true
+	wildlife.active = critters_on
+	add_child(wildlife)
+	interact.wildlife = wildlife
+	add_child(interact)
 	# older servers send no permissions: treat that as "can do everything"
 	_set_perms(str(msg.get("role", "member")), msg.get("perms", ["*"]), false)
 
@@ -478,6 +519,7 @@ func _on_welcome(msg: Dictionary) -> void:
 	ui.add_chat("event", "", str(msg.get("motd", "")))
 	ui.add_chat("sys", "", "Press F1 for controls. Your name here: " + str(msg["name"]))
 	ui.set_journal(journal)
+	ui.set_collection(seen, critters_on)
 	_refresh_players()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -521,6 +563,14 @@ func _on_disconnected(reason: String) -> void:
 	if builder:
 		builder.queue_free()
 		builder = null
+	if interact:
+		interact.queue_free()
+		interact = null
+	if wildlife:
+		wildlife.clear()
+		wildlife.queue_free()
+		wildlife = null
+	ui.set_use_hint("")
 	if terrain:
 		terrain.queue_free()
 		terrain = null
@@ -546,6 +596,10 @@ func _on_message(msg: Dictionary) -> void:
 				builder.on_piece(msg)
 			_piece_sound(msg, "place")
 		"repaint": world.on_repaint(msg)
+		"pstate":
+			world.on_pstate(msg)
+			if interact:
+				interact.on_state(msg)
 		"terrain": world.on_terrain(msg)
 		"claim":
 			world.on_claim(msg)
@@ -591,6 +645,20 @@ func _on_message(msg: Dictionary) -> void:
 			var c: Array = msg["c"]
 			var p: Array = msg["p"]
 			player.teleport(Vector2i(int(c[0]), int(c[1])), Vector3(float(p[0]), float(p[1]), float(p[2])))
+		"critters":
+			critters_on = bool(msg.get("on", true))
+			if wildlife:
+				wildlife.active = critters_on
+			ui.set_collection(seen, critters_on)
+		"spotted":
+			var id := str(msg.get("sp", ""))
+			if not seen.has(id):
+				seen.append(id)
+			if wildlife:
+				wildlife.seen[id] = true
+			ui.set_collection(seen, critters_on)
+			ui.toast("New in your journal: %s  (%d of %d)" % [str(Wildlife.info(id).get("name", id)), int(msg.get("n", seen.size())), int(msg.get("of", Wildlife.SPECIES.size()))])
+			audio.chime()
 		"journal_add":
 			var e: Dictionary = msg["entry"]
 			journal.append(e)
@@ -1067,6 +1135,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		ui.toggle_panel("journal")
 	elif event.is_action_pressed("help"):
 		ui.toggle_panel("help")
+	elif event.is_action_pressed("use") and not builder.active and not terrain.active:
+		interact.use()
 	elif event.is_action_pressed("build_toggle"):
 		if terrain.active:
 			terrain.toggle()
@@ -1096,6 +1166,8 @@ func _process(delta: float) -> void:
 	if player == null or world.gen == null:
 		return
 	player.input_enabled = not (ui.chat_open or ui.prompt_open or ui.catalog_open or ui.pause_open or photo.active or ui.plot_open)
+	if interact:
+		interact.enabled = player.input_enabled and not builder.active and not terrain.active
 	_update_perf(delta)
 	if ui.pause_open:
 		_menu_t -= delta

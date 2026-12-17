@@ -68,7 +68,8 @@ func (h *Hub) helpFor(p *Player) string {
 		{"kick", "/kick <name>"}, {"mute", "/mute <name>  /unmute <name>"}, {"ban", "/ban <name>  /unban <name>"},
 		{"announce", "/announce <msg>"}, {"roles", "/role <name> <role>"}, {"setspawn", "/setspawn [reset]"},
 		{"maxplayers", "/maxplayers <n>"}, {"backup", "/backup"},
-		{"time", "/time set <when> | freeze | unfreeze"}, {"weather", "/weather clear | rain | auto"},
+		{"time", "/time set <when> | freeze | unfreeze"}, {"goto", "/goto <x> <z>"}, {"audit", "/log [n]"},
+		{"inspect", "/inspect [radius]"}, {"rollback", "/rollback <name> <time> [radius]"}, {"weather", "/weather clear | rain | auto"}, {"critters", "/critters on | off"},
 	}
 	var mine []string
 	for _, l := range extra {
@@ -129,10 +130,20 @@ func (h *Hub) onChat(p *Player, raw string) {
 	switch cmd {
 	case "/help", "/?":
 		p.notice(h.helpFor(p))
+	case "/inspect":
+		h.inspectCmd(p, arg(1))
+	case "/rollback":
+		h.rollbackCmd(p, strings.Fields(rest))
+	case "/log", "/stafflog":
+		h.logCmd(p, arg(1))
+	case "/goto":
+		h.gotoCmd(p, strings.Fields(rest))
 	case "/time", "/clock":
 		h.timeCmd(p, strings.Fields(rest))
 	case "/weather":
 		h.weatherCmd(p, strings.Fields(rest))
+	case "/critters":
+		h.crittersCmd(p, strings.Fields(rest))
 	case "/invite":
 		codes := h.inviteCodes()
 		if h.certPEM == "" || len(codes) == 0 {
@@ -279,6 +290,7 @@ func (h *Hub) onChat(p *Player, raw string) {
 			return
 		}
 		h.backupCmd(p)
+		h.audit(p, "backup", "")
 	case "/claim", "/unclaim", "/plot", "/trust", "/untrust":
 		needs := cmd == "/claim" || cmd == "/trust" || cmd == "/untrust" || (cmd == "/plot" && (strings.EqualFold(arg(1), "welcome") || strings.EqualFold(arg(1), "set")))
 		if cmd == "/unclaim" && !p.can("build_anywhere") {
@@ -295,6 +307,7 @@ func (h *Hub) onChat(p *Player, raw string) {
 		if strings.EqualFold(arg(1), "reset") {
 			h.rec.Meta.SpawnSet = false
 			h.rec.dirty = true
+			h.audit(p, "setspawn", "reset to the spawn island")
 			p.notice("Spawn reset to the spawn island at the centre of the world.")
 			return
 		}
@@ -310,6 +323,7 @@ func (h *Hub) onChat(p *Player, raw string) {
 				h.store.Open(p.chunk[0]+dx, p.chunk[1]+dy)
 			}
 		}
+		h.audit(p, "setspawn", fmt.Sprintf("chunk %d,%d", p.chunk[0], p.chunk[1]))
 		p.notice(fmt.Sprintf("Spawn set here (chunk %d, %d). New players arrive here and /spawn brings people here. /setspawn reset undoes it.", p.chunk[0], p.chunk[1]))
 	case "/maxplayers":
 		if p.deny("maxplayers", "change the player limit") {
@@ -328,6 +342,7 @@ func (h *Hub) onChat(p *Player, raw string) {
 			}
 		}
 		h.broadcast(M{"t": "maxplayers", "n": n}, nil)
+		h.audit(p, "maxplayers", strconv.Itoa(n))
 		msg := fmt.Sprintf("Player limit set to %d%s.", n, saved)
 		if len(h.players) > n {
 			msg += fmt.Sprintf(" %d people are online now; nobody is kicked, but no one new can join until it drops below %d.", len(h.players), n)
@@ -348,6 +363,7 @@ func (h *Hub) adminCmd(p *Player, cmd, target, rest string) {
 	switch cmd {
 	case "/announce":
 		h.broadcast(M{"t": "chat", "k": "event", "text": "[" + h.cfg.ServerName + "] " + rest}, nil)
+		h.audit(p, "announce", rest)
 	case "/kick":
 		t, why := h.findPlayer(target)
 		if t == nil {
@@ -360,6 +376,7 @@ func (h *Hub) adminCmd(p *Player, cmd, target, rest string) {
 		}
 		t.notice("You were kicked by " + p.name + ".")
 		t.conn.Close()
+		h.audit(p, "kick", t.name)
 	case "/ban", "/unban":
 		fp, a, why := h.rec.FindByName(target)
 		if a == nil {
@@ -381,5 +398,6 @@ func (h *Hub) adminCmd(p *Player, cmd, target, rest string) {
 			}
 		}
 		p.notice(fmt.Sprintf("%s %sbanned (key %s).", h.rec.Display(fp), map[bool]string{true: "", false: "un"}[a.Banned], fp[:16]))
+		h.audit(p, strings.TrimPrefix(cmd, "/"), h.rec.Display(fp)+" (key "+fp[:16]+")")
 	}
 }
