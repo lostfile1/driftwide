@@ -36,6 +36,10 @@ var _status: Label
 var _fp_label: Label
 var _hud: Control
 var _coords: Label
+var _position: Label         # F4: coordinates readout
+var coords_visible: bool:
+	get:
+		return _position != null and _position.visible
 var _server_label: Label
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
@@ -474,6 +478,11 @@ func _build_hud() -> void:
 	tl.add_child(_server_label)
 	_coords = _label("", 14, Color(0.9, 0.95, 1.0))
 	tl.add_child(_coords)
+	_position = _label("", 14, Color(1.0, 0.92, 0.6))
+	_position.visible = false
+	_position.add_theme_constant_override("outline_size", 5)
+	_position.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	tl.add_child(_position)
 	_perf = _label("", 13, Color(0.75, 1.0, 0.75))
 	_perf.visible = false
 	tl.add_child(_perf)
@@ -560,7 +569,7 @@ func _build_hud() -> void:
 [b]Double-tap Space[/b] fly (Space up, Ctrl down, Shift fast; land to stop)
 [b]F[/b] use: sit on seats, open doors, switch lamps and fires, play the jukebox
 [b]M[/b] mini map zoom / hide   [b]O[/b] plot panel   [b]Esc[/b] menu: settings, Spots, players
-[b]F2[/b] photo mode   [b]F12[/b] screenshot   [b]F3[/b] performance info
+[b]F2[/b] photo mode   [b]F12[/b] screenshot   [b]F3[/b] performance info   [b]F4[/b] coordinates (Ctrl+F4 copies a /goto)
 [b]Mouse[/b] look   [b]Wheel[/b] zoom   [b]V[/b] first person
 [b]T[/b] or [b]Enter[/b] chat   [b]Tab[/b] who's online   [b]J[/b] journal
 [b]1 2 3[/b] wave / dance / sit
@@ -619,6 +628,16 @@ func toggle_panel(key: String) -> void:
 
 func set_coords(t: String) -> void:
 	_coords.text = t
+
+
+func show_coords(on: bool) -> void:
+	if _position:
+		_position.visible = on
+
+
+func set_position_info(t: String) -> void:
+	if _position:
+		_position.text = t
 
 
 func set_stamina(v: float, shown: bool) -> void:

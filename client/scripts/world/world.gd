@@ -10,6 +10,7 @@ extends Node3D
 ## they are at spawn.
 
 signal chunk_status_changed(c: Vector2i, uncharted: bool)
+signal changed(c: Vector2i)   # something was built, removed, repainted or dug here (for the minimap)
 
 const CHUNK := 32.0
 const REBASE_DIST := 256.0
@@ -235,6 +236,8 @@ func set_vertex(gx: int, gz: int, h_cm: int, paint: int) -> void:
 		old_h = int(first["h"][owners[0][1]])
 		old_p = int(first["p"][owners[0][1]])
 	var plants_only := old_h == h_cm and (old_p == 0 or old_p == WorldChunk.CLEARED) and (paint == 0 or paint == WorldChunk.CLEARED)
+	if not plants_only:
+		changed.emit(owners[0][0])
 	for o in owners:
 		var c: Vector2i = o[0]
 		if not edits.has(c):
@@ -461,6 +464,8 @@ func on_chunk(msg: Dictionary) -> void:
 
 
 func on_piece(msg: Dictionary) -> void:
+	if msg.get("c") is Array and (msg["c"] as Array).size() == 2:
+		changed.emit(Vector2i(int(msg["c"][0]), int(msg["c"][1])))
 	var cc: Array = msg["c"]
 	var c := Vector2i(int(cc[0]), int(cc[1]))
 	var p: Dictionary = msg["piece"]
@@ -484,6 +489,8 @@ func on_pstate(msg: Dictionary) -> void:
 
 
 func on_repaint(msg: Dictionary) -> void:
+	if msg.get("c") is Array and (msg["c"] as Array).size() == 2:
+		changed.emit(Vector2i(int(msg["c"][0]), int(msg["c"][1])))
 	var cc: Array = msg["c"]
 	var c := Vector2i(int(cc[0]), int(cc[1]))
 	var id := int(msg["id"])
@@ -533,6 +540,8 @@ func all_pieces() -> Array:
 
 
 func on_unpiece(msg: Dictionary) -> void:
+	if msg.get("c") is Array and (msg["c"] as Array).size() == 2:
+		changed.emit(Vector2i(int(msg["c"][0]), int(msg["c"][1])))
 	var cc: Array = msg["c"]
 	var c := Vector2i(int(cc[0]), int(cc[1]))
 	var id := int(msg["id"])

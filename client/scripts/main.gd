@@ -143,6 +143,7 @@ func _ready() -> void:
 	minimap = MiniMap.new()
 	ui.add_to_hud(minimap)
 	minimap.wants_data.connect(func(c: Vector2i, r: int) -> void: net.send({"t": "map_req", "c": [c.x, c.y], "i": r}))
+	world.changed.connect(minimap.mark_changed)   # builds and digs refresh the mini map
 
 	photo = PhotoMode.new()
 	photo.world = world
@@ -220,7 +221,7 @@ func _setup_input() -> void:
 		"camera_toggle": [KEY_V], "command": [KEY_SLASH],
 		"grid_cycle": [KEY_N], "build_raise": [KEY_PAGEUP], "build_lower": [KEY_PAGEDOWN], "undo": [KEY_Z],
 		"tool_paint": [KEY_P], "tool_select": [KEY_K], "tool_paste": [KEY_L], "catalog": [KEY_G],
-		"terrain_toggle": [KEY_H], "clear_brush": [KEY_X], "map": [KEY_M], "plot_panel": [KEY_O], "perf_overlay": [KEY_F3], "photo": [KEY_F2], "screenshot": [KEY_F12],
+		"terrain_toggle": [KEY_H], "clear_brush": [KEY_X], "map": [KEY_M], "plot_panel": [KEY_O], "perf_overlay": [KEY_F3], "coords": [KEY_F4], "photo": [KEY_F2], "screenshot": [KEY_F12],
 	}
 	for action in keys:
 		if not InputMap.has_action(action):
@@ -325,6 +326,7 @@ func _apply_options(o: Dictionary) -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(o.get("volume", 80.0)) / 100.0, 0.0001)))
 	if minimap:
 		minimap.set_zoom(int(o.get("minimap", 1)))
+	ui.show_coords(bool(o.get("coords", false)))
 	if radio:
 		radio.volume = float(o.get("radio_volume", 70.0)) / 100.0
 	if sfx:
@@ -338,6 +340,16 @@ func _apply_options(o: Dictionary) -> void:
 		player.mouse_sens = float(o.get("mouse_sens", 0.004))
 		player.invert_y = bool(o.get("invert_y", false))
 		player.camera.fov = float(o.get("fov", 70.0))
+
+
+## Where you are in world metres: the same numbers /goto takes (x east,
+## z south, y up). Chunk times 32 plus the spot inside it, in floats wide
+## enough for the whole world.
+func _world_pos() -> Vector3:
+	var cl := player.current_chunk()
+	var c: Vector2i = cl[0]
+	var lp: Vector3 = cl[1]
+	return Vector3(float(c.x) * 32.0 + lp.x, lp.y, float(c.y) * 32.0 + lp.z)
 
 
 func _save_options() -> void:
@@ -1117,6 +1129,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("perf_overlay"):
 		ui.toggle_perf()
 		return
+	if event.is_action_pressed("coords"):
+		if Input.is_key_pressed(KEY_CTRL) and player:
+			# Ctrl+F4: copy a /goto line for where you're standing
+			var w := _world_pos()
+			DisplayServer.clipboard_set("/goto %d %d" % [roundi(w.x), roundi(w.z)])
+			ui.toast("Copied: /goto %d %d" % [roundi(w.x), roundi(w.z)])
+		else:
+			ui.show_coords(not ui.coords_visible)
+			options["coords"] = ui.coords_visible
+			_save_options()
+		return
 	if event.is_action_pressed("photo"):
 		photo.enter()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -1187,8 +1210,17 @@ func _process(delta: float) -> void:
 	var lp: Vector3 = cl[1]
 	sky.update(_sky_time_step(delta), player.position, delta)
 	var unc := world.is_uncharted(c)
-	ui.set_coords("%s   ·   chunk %d, %d   ·   %.0f, %.0f, %.0f   ·   %s" % [sky.clock_text(), c.x, c.y, lp.x, lp.y, lp.z,
+	ui.set_coords("%s   ·   %s" % [sky.clock_text(),
 		"Uncharted Waters" if unc else (_plot_text(c) if world.claims.has(c) else ("swimming" if player.swimming else "on land"))])
+	if ui.coords_visible:
+		var w := _world_pos()
+		var fwd := -player.camera.global_basis.z
+		var heading := fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)   # 0 = north (-Z, up on the mini map)
+		var dirs := ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+		var from_mid := Vector2(w.x, w.z).length()
+		ui.set_position_info("X %d   Y %d   Z %d   ·   facing %s (%d°)\nchunk %d, %d   ·   %s from the middle   ·   Ctrl+F4 copies a /goto" % [
+			roundi(w.x), roundi(w.y), roundi(w.z), dirs[int(round(heading / 45.0)) % 8], roundi(heading), c.x, c.y,
+			("%.1f km" % (from_mid / 1000.0)) if from_mid >= 1000.0 else ("%d m" % roundi(from_mid))])
 	ui.set_stamina(player.stamina, player.in_uncharted or player.stamina < 0.999)
 
 	# entering someone's plot shows their welcome message once

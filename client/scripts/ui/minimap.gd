@@ -2,8 +2,10 @@ class_name MiniMap
 extends Control
 ## Mini map in the top-right corner, north up, you in the middle.
 ## The land is drawn on a worker thread from the world seed (no server
-## traffic); the server only adds which chunks are charted and where the
-## plots are (a small "map_req" every few hundred metres travelled).
+## traffic); the server adds which chunks are charted, where the plots are,
+## and what people have changed: buildings (in their colours), reshaped and
+## painted ground (a small "map_req" every few hundred metres travelled, and
+## again soon after anything nearby is built or dug).
 ## M cycles the zoom: 192 m, 384 m, 768 m across, then hidden.
 
 signal wants_data(center: Vector2i, radius: int)
@@ -46,8 +48,16 @@ var _charted := PackedByteArray()
 var _charted_c := Vector2i(1 << 30, 0)
 var _charted_r := DATA_R
 var _plots: Array = []
+var _changes := {}                      # chunk -> [built, height, paint] PackedByteArrays (may be empty)
+var _hs := PackedFloat32Array()         # generated heights and moisture behind the image
+var _ms := PackedFloat32Array()
 var _asked_c := Vector2i(1 << 30, 0)
 var _asked_at := -100.0
+var _refresh := false                   # something changed nearby: ask again soon
+
+# ground paints, as world_chunk.gd's MATERIALS (0 natural, 9 cleared = natural)
+const PAINT := [Color(0, 0, 0), Color(0.95, 0.88, 0.62), Color(0.55, 0.72, 0.3), Color(0.25, 0.55, 0.2),
+	Color(0.62, 0.47, 0.3), Color(0.5, 0.47, 0.44), Color(0.66, 0.64, 0.6), Color(0.2, 0.2, 0.22), Color(0.72, 0.42, 0.3)]
 
 
 func _ready() -> void:
@@ -64,7 +74,15 @@ func reset() -> void:
 	_img_zoom = -1
 	_charted = PackedByteArray()
 	_plots = []
+	_changes = {}
 	_asked_c = Vector2i(1 << 30, 0)
+
+
+## Something was built, removed, repainted or dug at chunk c: if that's on
+## the map, ask the server for the latest soon (at most every 2 seconds).
+func mark_changed(c: Vector2i) -> void:
+	if maxi(absi(c.x - _me_c.x), absi(c.y - _me_c.y)) <= DATA_R:
+		_refresh = true
 
 
 func set_zoom(z: int) -> void:
@@ -91,7 +109,9 @@ func update_me(c: Vector2i, local: Vector3, yaw: float) -> void:
 		_start_job(ax, az)
 	# charted land and plots: ask again after moving a few chunks, or every 20 s
 	var now := Time.get_ticks_msec() / 1000.0
-	if maxi(absi(c.x - _asked_c.x), absi(c.y - _asked_c.y)) >= REASK or now - _asked_at > 20.0:
+	if maxi(absi(c.x - _asked_c.x), absi(c.y - _asked_c.y)) >= REASK or now - _asked_at > 20.0 \
+			or (_refresh and now - _asked_at > 2.0):
+		_refresh = false
 		_asked_c = c
 		_asked_at = now
 		wants_data.emit(c, DATA_R)
@@ -109,11 +129,28 @@ func _start_job(ax: int, az: int) -> void:
 	_pending_zoom = zoom
 	out["epoch"] = _epoch
 	_job = WorkerThreadPool.add_task(func() -> void:
-		out["img"] = MiniMap.render(g, ax, az, mpp), false, "minimap")
+		out["img"] = MiniMap.render(g, ax, az, mpp, out), false, "minimap")
+
+
+static func colour(h: float, m: float) -> Color:
+	if h < 0.0:
+		return Color(0.3, 0.68, 0.75).lerp(Color(0.1, 0.27, 0.48), clampf(-h / 12.0, 0.0, 1.0))
+	if h < 1.6:
+		return Color(0.95, 0.88, 0.62)
+	if h < 24.0:
+		return Color(0.62, 0.72, 0.32).lerp(Color(0.18, 0.5, 0.2), m)
+	if h < 36.0:
+		return Color(0.52, 0.47, 0.42)
+	return Color(0.3, 0.26, 0.26)
+
+
+static func relief_for(mpp: int) -> float:
+	return 0.1 if mpp <= 2 else (0.07 if mpp <= 4 else 0.05)
 
 
 ## Pure: terrain colours with hill shading. Safe on a worker thread.
-static func render(g: TerrainGen, cx: int, cz: int, mpp: int) -> PackedByteArray:
+## The generated heights and moisture go into out["h"] / out["m"] too.
+static func render(g: TerrainGen, cx: int, cz: int, mpp: int, out: Dictionary = {}) -> PackedByteArray:
 	var hs := PackedFloat32Array()
 	hs.resize(PX * PX)
 	var ms := PackedFloat32Array()
@@ -126,24 +163,16 @@ static func render(g: TerrainGen, cx: int, cz: int, mpp: int) -> PackedByteArray
 			var s := g.map_sample(ox + i * mpp, oz + j * mpp, feats)
 			hs[j * PX + i] = s.x
 			ms[j * PX + i] = s.y
+	out["h"] = hs
+	out["m"] = ms
 	var rgb := PackedByteArray()
 	rgb.resize(PX * PX * 3)
-	var relief := 0.1 if mpp <= 2 else (0.07 if mpp <= 4 else 0.05)
+	var relief := relief_for(mpp)
 	for j in PX:
 		for i in PX:
 			var h := hs[j * PX + i]
 			var m := ms[j * PX + i]
-			var col: Color
-			if h < 0.0:
-				col = Color(0.3, 0.68, 0.75).lerp(Color(0.1, 0.27, 0.48), clampf(-h / 12.0, 0.0, 1.0))
-			elif h < 1.6:
-				col = Color(0.95, 0.88, 0.62)
-			elif h < 24.0:
-				col = Color(0.62, 0.72, 0.32).lerp(Color(0.18, 0.5, 0.2), m)
-			elif h < 36.0:
-				col = Color(0.52, 0.47, 0.42)
-			else:
-				col = Color(0.3, 0.26, 0.26)
+			var col := colour(h, m)
 			if h >= 0.0 and i > 0 and j > 0:
 				col = col * clampf(1.0 + (hs[(j - 1) * PX + i - 1] - h) * relief, 0.72, 1.25)
 			var k := (j * PX + i) * 3
@@ -160,6 +189,12 @@ func on_map_data(msg: Dictionary) -> void:
 	_charted_r = int(msg.get("r", DATA_R))
 	_charted = Marshalls.base64_to_raw(str(msg.get("charted", "")))
 	_plots = msg.get("plots", [])
+	_changes = {}
+	for e in msg.get("changes", []):
+		if not (e is Array) or (e as Array).size() < 5:
+			continue
+		var c := _charted_c + Vector2i(int(e[0]), int(e[1]))
+		_changes[c] = [Marshalls.base64_to_raw(str(e[2])), Marshalls.base64_to_raw(str(e[3])), Marshalls.base64_to_raw(str(e[4]))]
 	_compose()
 
 
@@ -180,6 +215,7 @@ func _compose() -> void:
 	if _base == null:
 		return
 	var img := _base.duplicate() as Image
+	_draw_changes(img)
 	if not _charted.is_empty():
 		var mpp: int = MPP[_img_zoom]
 		for j in PX:
@@ -192,6 +228,90 @@ func _compose() -> void:
 	_tex = ImageTexture.create_from_image(img)
 
 
+## People's changes on top of the generated land: reshaped and painted
+## ground first, then buildings in their colours.
+func _draw_changes(img: Image) -> void:
+	if _changes.is_empty() or _hs.size() != PX * PX:
+		return
+	var mpp: int = MPP[_img_zoom]
+	var ox := _img_x - HALF * mpp          # world metres at pixel (0, 0)
+	var oz := _img_z - HALF * mpp
+	var hs := _hs.duplicate()
+	var touched := {}
+	for key in _changes:
+		var c: Vector2i = key
+		var hb: PackedByteArray = _changes[c][1]
+		var pb: PackedByteArray = _changes[c][2]
+		if hb.size() != 81 and pb.size() != 81:
+			continue
+		var i0 := maxi(0, floori((c.x * 32 - ox) / float(mpp)))
+		var i1 := mini(PX - 1, floori((c.x * 32 + 31 - ox) / float(mpp)))
+		var j0 := maxi(0, floori((c.y * 32 - oz) / float(mpp)))
+		var j1 := mini(PX - 1, floori((c.y * 32 + 31 - oz) / float(mpp)))
+		for j in range(j0, j1 + 1):
+			for i in range(i0, i1 + 1):
+				var lx := float(ox + i * mpp - c.x * 32)
+				var lz := float(oz + j * mpp - c.y * 32)
+				if lx < 0.0 or lz < 0.0 or lx >= 32.0 or lz >= 32.0:
+					continue
+				var k := j * PX + i
+				if hb.size() == 81:
+					hs[k] += _bilinear(hb, lx / 4.0, lz / 4.0) * 0.25
+				var paint := 0
+				if pb.size() == 81:
+					paint = pb[int(round(lz / 4.0)) * 9 + int(round(lx / 4.0))]
+				touched[k] = paint
+	var relief := relief_for(mpp)
+	for k in touched:
+		var i: int = k % PX
+		var j: int = floori(float(k) / PX)
+		var h: float = hs[k]
+		var col := colour(h, _ms[k])
+		var paint: int = touched[k]
+		if h >= 0.0 and paint > 0 and paint < PAINT.size():
+			col = PAINT[paint]
+		if h >= 0.0 and i > 0 and j > 0:
+			col = col * clampf(1.0 + (hs[(j - 1) * PX + i - 1] - h) * relief, 0.72, 1.25)
+		img.set_pixel(i, j, Color(clampf(col.r, 0, 1), clampf(col.g, 0, 1), clampf(col.b, 0, 1)))
+	# buildings: each 4 m cell with something built, at least a pixel
+	for key in _changes:
+		var c: Vector2i = key
+		var bb: PackedByteArray = _changes[c][0]
+		if bb.size() != 64:
+			continue
+		for cell in 64:
+			var v: int = bb[cell]
+			if v == 0:
+				continue
+			var wx := c.x * 32 + (cell % 8) * 4
+			var wz := c.y * 32 + (cell >> 3) * 4
+			var col: Color = Pieces.COLORS[clampi(v - 1, 0, Pieces.COLORS.size() - 1)]
+			col = col.darkened(0.12)
+			var pi0 := floori((wx - ox) / float(mpp))
+			var pj0 := floori((wz - oz) / float(mpp))
+			var span := maxi(1, int(4.0 / mpp))
+			for dj in span:
+				for di in span:
+					var pi := pi0 + di
+					var pj := pj0 + dj
+					if pi >= 0 and pj >= 0 and pi < PX and pj < PX:
+						img.set_pixel(pi, pj, col)
+
+
+## Bilinear sample of a 9 × 9 grid of signed bytes at (u, v) in grid units.
+static func _bilinear(b: PackedByteArray, u: float, v: float) -> float:
+	var i := clampi(floori(u), 0, 7)
+	var j := clampi(floori(v), 0, 7)
+	var fu := clampf(u - i, 0.0, 1.0)
+	var fv := clampf(v - j, 0.0, 1.0)
+	var s := func(ii: int, jj: int) -> float:
+		var x: int = b[jj * 9 + ii]
+		return float(x - 256 if x > 127 else x)
+	var top := lerpf(s.call(i, j), s.call(i + 1, j), fu)
+	var bot := lerpf(s.call(i, j + 1), s.call(i + 1, j + 1), fu)
+	return lerpf(top, bot, fv)
+
+
 func _process(_delta: float) -> void:
 	var parent := get_parent() as Control
 	if parent:
@@ -201,6 +321,8 @@ func _process(_delta: float) -> void:
 		_job = -1
 		if _job_out.has("img") and int(_job_out.get("epoch", -1)) == _epoch:
 			_base = Image.create_from_data(PX, PX, false, Image.FORMAT_RGB8, _job_out["img"])
+			_hs = _job_out.get("h", PackedFloat32Array())
+			_ms = _job_out.get("m", PackedFloat32Array())
 			_img_x = _pending_x
 			_img_z = _pending_z
 			_img_zoom = _pending_zoom
