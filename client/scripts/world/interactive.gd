@@ -19,6 +19,7 @@ var net: NetClient
 var ui: GameUI
 var sky: SkyCycle
 var wildlife: Wildlife
+var fishing: Fishing
 var my_id := 0
 var enabled := true             # off while building, chatting, in menus
 
@@ -42,15 +43,25 @@ func use() -> void:
 	if player.seat != null:
 		player.stand_up()
 		return
+	if fishing and fishing.state != Fishing.State.NONE:
+		fishing.press()       # reel in
+		return
 	if _critter != null and is_instance_valid(_critter):
 		wildlife.spot(_critter)
 		return
 	if _target == null or not is_instance_valid(_target):
+		if fishing and fishing.can_cast():
+			fishing.press()   # nothing else in reach, but water: cast
 		return
 	if _target_seat != null:
 		player.sit_on(_target, _target_seat)
 		return
 	var c: Vector2i = _target.get_meta("chunk")
+	if bool(Pieces.def(int(_target.get_meta("kind"))).get("frame", false)):
+		# a Photo Frame: pick one of your photos for it (the server checks you may)
+		ui.postcards.set_meta("frame", [c.x, c.y, int(_target.get_meta("piece_id"))])
+		ui.postcards.open_picker()
+		return
 	net.send({"t": "use", "c": [c.x, c.y], "id": int(_target.get_meta("piece_id"))})
 
 
@@ -100,6 +111,9 @@ func _scan() -> void:
 	if not enabled:
 		ui.set_use_hint("")
 		return
+	if fishing and fishing.state != Fishing.State.NONE:
+		ui.set_use_hint(fishing.hint())
+		return
 	var chest := player.global_position + Vector3(0, 1.0, 0)
 	var fwd := -player.camera.global_basis.z
 	fwd.y = 0
@@ -120,7 +134,7 @@ func _scan() -> void:
 				if d.has("seat"):
 					var local := n.global_transform.affine_inverse() * player.global_position
 					seat_spot = Pieces.nearest_seat(int(n.get_meta("kind")), local)
-				elif not d.has("use"):
+				elif not d.has("use") and not d.has("frame"):
 					continue
 				var at: Vector3
 				if seat_spot != null:
@@ -147,7 +161,10 @@ func _scan() -> void:
 			_critter = w[0]
 			_target = null
 			_target_seat = null
-	ui.set_use_hint(_hint())
+	var h := _hint()
+	if h == "" and fishing and fishing.can_cast():
+		h = "F  Fish"
+	ui.set_use_hint(h)
 
 
 func _hint() -> String:
@@ -162,6 +179,8 @@ func _hint() -> String:
 		return "F  Sit down"
 	var kind := int(_target.get_meta("kind"))
 	var s := int(_target.get_meta("s", 0))
+	if bool(Pieces.def(kind).get("frame", false)):
+		return "F  Choose a photo for this frame"
 	match str(Pieces.def(kind).get("use", "")):
 		"door":
 			return "F  Close the door" if s == 1 else "F  Open the door"

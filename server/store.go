@@ -44,6 +44,7 @@ type Store struct {
 	charted *Charted
 	cache   map[int64]*ChunkData
 	dirty   map[int64]bool
+	sums    map[int64]*mapSum // minimap summaries (see mapsum.go)
 }
 
 func ckey(cx, cy int64) int64 { return cx<<32 | int64(uint32(cy)) }
@@ -53,7 +54,7 @@ func NewStore(disk *Disk, cfg *Config) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "chunks"), 0o755); err != nil {
 		return nil, err
 	}
-	s := &Store{disk: disk, dir: dir, cfg: cfg, cache: map[int64]*ChunkData{}, dirty: map[int64]bool{}}
+	s := &Store{disk: disk, dir: dir, cfg: cfg, cache: map[int64]*ChunkData{}, dirty: map[int64]bool{}, sums: map[int64]*mapSum{}}
 	budget := cfg.ChartedCacheMB
 	if budget < 1 {
 		budget = 64
@@ -148,7 +149,7 @@ func (s *Store) AddPiece(cx, cy int64, p Piece) (Piece, error) {
 	p.ID = d.Next
 	d.Next++
 	d.Pieces = append(d.Pieces, p)
-	s.dirty[ckey(cx, cy)] = true
+	s.Touch(cx, cy)
 	return p, nil
 }
 
@@ -168,14 +169,18 @@ func (s *Store) Remove(cx, cy, id int64) (Piece, bool) {
 	for i, p := range d.Pieces {
 		if p.ID == id {
 			d.Pieces = append(d.Pieces[:i], d.Pieces[i+1:]...)
-			s.dirty[ckey(cx, cy)] = true
+			s.Touch(cx, cy)
 			return p, true
 		}
 	}
 	return Piece{}, false
 }
 
-func (s *Store) Touch(cx, cy int64) { s.dirty[ckey(cx, cy)] = true }
+func (s *Store) Touch(cx, cy int64) {
+	k := ckey(cx, cy)
+	s.dirty[k] = true
+	delete(s.sums, k) // the minimap summary is out of date
+}
 
 func (s *Store) Flush() {
 	for k := range s.dirty {

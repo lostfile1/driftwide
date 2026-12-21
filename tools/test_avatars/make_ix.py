@@ -624,21 +624,7 @@ def face_texture(n):
     W = n * s
     img = Image.new("RGB", (W, W), tuple(int(c * 255) for c in hexcol(COL["skin"])))
     d = ImageDraw.Draw(img)
-    ink = (24, 24, 30)
-    lw = int(W * 0.045)
-    # "I" eye on the viewer's left, "X" eye on the viewer's right
-    cx1, cx2, cy = W * 0.30, W * 0.70, W * 0.40
-    h = W * 0.11
-    d.line([(cx1, cy - h), (cx1, cy + h)], fill=ink, width=lw)
-    d.line([(cx2 - h, cy - h), (cx2 + h, cy + h)], fill=ink, width=lw)
-    d.line([(cx2 - h, cy + h), (cx2 + h, cy - h)], fill=ink, width=lw)
-    # wavy mouth
-    pts = []
-    for k in range(41):
-        x = W * (0.33 + 0.34 * k / 40)
-        y = W * 0.66 + math.sin(k / 40 * math.pi * 4) * W * 0.022
-        pts.append((x, y))
-    d.line(pts, fill=ink, width=int(lw * 0.75), joint="curve")
+    # (the eyes and mouth are separate strokes with expressions: see FACE below)
     # a touch of blush
     for x in (0.2, 0.8):
         d.ellipse([W * (x - 0.06), W * 0.53, W * (x + 0.06), W * 0.58], fill=(238, 196, 170))
@@ -646,6 +632,116 @@ def face_texture(n):
     b = io.BytesIO()
     img.save(b, "PNG")
     return b.getvalue(), img
+
+
+# ------------------------------------------------------------------ face
+# The eyes and mouth are thin strokes lying on the face, so they can change:
+# shape keys (glTF morph targets) "happy", "angry", "surprised" and "blink",
+# the names Driftwide looks for. Features not showing are folded into a
+# point inside the head; a shape key unfolds one set and folds another.
+# x is the character's left (the viewer's right), y up from the head's middle.
+def _on_face(x, y, lift=0.004):
+    rx, ry, rz = HEAD_R
+    v = max(0.0, 1 - (x / rx) ** 2 - (y / ry) ** 2)
+    z = rz * math.sqrt(v)
+    p = HEAD_C + np.array([x, y, z])
+    n = np.array([x / rx ** 2, y / ry ** 2, z / rz ** 2])
+    n /= np.linalg.norm(n)
+    return p + n * lift, n
+
+
+def _stroke(points, width, closed=False):
+    """A ribbon along a polyline drawn on the face: (verts, normals, tris)."""
+    pts = [np.array(p, float) for p in points]
+    if closed:
+        pts.append(pts[0])
+    V, N, T = [], [], []
+    for i, p in enumerate(pts):
+        a = pts[max(i - 1, 0)]
+        b = pts[min(i + 1, len(pts) - 1)]
+        d = b - a
+        d = d / (np.linalg.norm(d) or 1)
+        side = np.array([-d[1], d[0]]) * width / 2
+        for s in (1, -1):
+            v, n = _on_face(*(p + side * s))
+            V.append(v)
+            N.append(n)
+    for i in range(len(pts) - 1):
+        a, b, c, d = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3
+        T += [(a, b, c), (b, d, c)]
+    return V, N, T
+
+
+def _line(x0, y0, x1, y1, n=2):
+    return [(x0 + (x1 - x0) * k / (n - 1), y0 + (y1 - y0) * k / (n - 1)) for k in range(n)]
+
+
+EYE_Y, EYE_X, EYE_H, LINE_W = 0.048, 0.096, 0.053, 0.022
+FACE = {
+    # the sheet's neutral face: an I eye, an X eye, a wavy mouth
+    "eyes": [_stroke(_line(-EYE_X, EYE_Y - EYE_H, -EYE_X, EYE_Y + EYE_H, 4), LINE_W),
+             _stroke(_line(EYE_X - EYE_H, EYE_Y - EYE_H, EYE_X + EYE_H, EYE_Y + EYE_H, 4), LINE_W),
+             _stroke(_line(EYE_X - EYE_H, EYE_Y + EYE_H, EYE_X + EYE_H, EYE_Y - EYE_H, 4), LINE_W)],
+    "mouth": [_stroke([(x, -0.077 + math.sin((x + 0.082) / 0.164 * 4 * math.pi) * 0.0106)
+                       for x in np.linspace(-0.082, 0.082, 25)], 0.016)],
+    # happy: a smile
+    "smile": [_stroke([(x, -0.062 - 0.032 * (1 - (x / 0.08) ** 2)) for x in np.linspace(-0.08, 0.08, 17)], 0.017)],
+    # angry: frowning brows and a wobbly frown
+    # (in place of the eyes, like the sheet: two fierce slanted strokes)
+    "glare": [_stroke(_line(-EYE_X - 0.055, EYE_Y + 0.04, -EYE_X + 0.05, EYE_Y - 0.012, 3), 0.026),
+              _stroke(_line(EYE_X - 0.05, EYE_Y - 0.012, EYE_X + 0.055, EYE_Y + 0.04, 3), 0.026),
+              _stroke(_line(-EYE_X - 0.012, EYE_Y - 0.03, -EYE_X + 0.012, EYE_Y - 0.03, 2), 0.02),
+              _stroke(_line(EYE_X - 0.012, EYE_Y - 0.03, EYE_X + 0.012, EYE_Y - 0.03, 2), 0.02)],
+    "frown": [_stroke([(x, -0.1 + 0.026 * (1 - (x / 0.07) ** 2) + math.sin(x / 0.07 * 3 * math.pi) * 0.004)
+                       for x in np.linspace(-0.07, 0.07, 17)], 0.016)],
+    # surprised: a little o
+    "o": [_stroke([(0.023 * math.cos(a), -0.088 + 0.026 * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 15)[:-1]],
+                  0.012, closed=True)],
+    # blink: both eyes shut
+    "shut": [_stroke(_line(-EYE_X - 0.04, EYE_Y - 0.006, -EYE_X + 0.04, EYE_Y - 0.006, 3), 0.016),
+             _stroke(_line(EYE_X - 0.045, EYE_Y - 0.006, EYE_X + 0.045, EYE_Y - 0.006, 3), 0.016)],
+}
+FACE_SHOWN = ("eyes", "mouth")
+FACE_KEYS = {  # shape key -> (features it folds away, features it brings out)
+    "happy": (("mouth",), ("smile",)),
+    "angry": (("mouth", "eyes"), ("frown", "glare")),
+    "surprised": (("mouth",), ("o",)),
+    "blink": (("eyes",), ("shut",)),
+}
+
+
+def build_face():
+    """The stroke mesh: positions as shown, normals, triangles, and one
+    position delta array per shape key."""
+    full, normals, tris, ranges = [], [], [], {}
+    for name, strokes in FACE.items():
+        start = len(full)
+        for V, N, T in strokes:
+            base = len(full)
+            full += V
+            normals += N
+            tris += [(a + base, b + base, c + base) for a, b, c in T]
+        ranges[name] = (start, len(full))
+    full = np.array(full)
+    folded = full.copy()
+    for name, (a, b) in ranges.items():
+        c = full[a:b].mean(axis=0)
+        folded[a:b] = c - (c - HEAD_C) * 0.06      # a point just inside the head
+    base = folded.copy()
+    for name in FACE_SHOWN:
+        a, b = ranges[name]
+        base[a:b] = full[a:b]
+    targets = {}
+    for key, (hide, show) in FACE_KEYS.items():
+        goal = base.copy()
+        for name in hide:
+            a, b = ranges[name]
+            goal[a:b] = folded[a:b]
+        for name in show:
+            a, b = ranges[name]
+            goal[a:b] = full[a:b]
+        targets[key] = goal - base
+    return base, np.array(normals), np.array(tris), targets
 
 
 # ------------------------------------------------------------------ animation
@@ -764,13 +860,15 @@ def a_run(t):
 
 
 def a_swim(t):
-    # front crawl, lying flat; the game raises swimmers to the waterline
+    # Front crawl, lying flat (Driftwide shows animated avatars as they are).
+    # Each arm reaches forward, pulls down under the body to the hip and
+    # swings back forward over the back.
     p, tr = {}, {}
     p["hips"] = euler(x=1.4)
     p["head"] = euler(x=-0.55, y=0.25 * math.sin(t * TAU))
     for side, ph, sx in (("L", 0.0, 1), ("R", 0.5, -1)):
         a = (t + ph) % 1.0
-        p["upperarm_" + side] = euler(x=-TAU * a, z=0.15 * sx)
+        p["upperarm_" + side] = euler(x=TAU * a, z=0.15 * sx)
         p["forearm_" + side] = euler(x=-0.4 * max(0.0, math.sin(a * TAU)))
     for side, ph in (("L", 0.0), ("R", 0.5)):
         k = math.sin((t * 3 + ph) * TAU)
@@ -872,10 +970,28 @@ def a_sit(t):
     return p, tr
 
 
+def a_fish(t):
+    # rod held out in front in both hands (the game puts the rod in hand_R),
+    # waiting, with the odd twitch of the wrist
+    p, tr = {}, {}
+    b = math.sin(t * TAU)
+    p["upperarm_R"] = euler(x=-0.85 + 0.03 * b, z=0.05)
+    p["forearm_R"] = euler(x=-0.55)
+    p["hand_R"] = euler(x=-0.2 + 0.08 * max(0.0, math.sin(t * TAU * 3)) ** 8)
+    p["upperarm_L"] = euler(x=-0.7, z=-0.12)
+    p["forearm_L"] = euler(x=-0.9, z=-0.3)
+    p["chest"] = euler(x=0.04 + 0.015 * b)
+    p["head"] = euler(x=0.08, z=0.04 * math.sin(t * TAU * 0.5))
+    p["thigh_L"] = euler(z=0.04)
+    p["thigh_R"] = euler(z=-0.06, x=-0.08)
+    tr["hips"] = (0, 0.004 * b, 0)
+    return p, tr
+
+
 ANIMS = [  # name, length (s), looping pose function
     ("idle", 3.0, a_idle), ("walk", 1.0, a_walk), ("run", 0.62, a_run), ("swim", 1.4, a_swim),
     ("tread", 1.6, a_tread), ("jump", 1.0, a_jump), ("fly", 1.6, a_fly), ("wave", 1.5, a_wave),
-    ("dance", 2.0, a_dance), ("sit", 4.0, a_sit),
+    ("dance", 2.0, a_dance), ("sit", 4.0, a_sit), ("fish", 3.0, a_fish),
 ]
 FPS = 30
 
@@ -966,7 +1082,24 @@ def build():
         primitives.append({"attributes": attrs, "indices": g.acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
                            "material": mat_index[m], "mode": 4})
 
-    # nodes: the bones, then the skinned mesh
+    # the face strokes: their own mesh, with the expression shape keys
+    fpos, fnrm, ftris, ftargets = build_face()
+    fj = np.tile(np.array([[BI["head"], 0, 0, 0]], np.uint8), (len(fpos), 1))
+    fw = np.tile(np.array([[1, 0, 0, 0]], np.float32), (len(fpos), 1))
+    mats.append({"name": "ink", "pbrMetallicRoughness": {"baseColorFactor": srgb_to_lin((0.094, 0.094, 0.118)) + [1.0],
+                                                          "metallicFactor": 0.0, "roughnessFactor": 1.0}, "doubleSided": True})
+    face_prim = {
+        "attributes": {"POSITION": g.acc(fpos.astype(np.float32), 5126, "VEC3", 34962, minmax=True),
+                       "NORMAL": g.acc(fnrm.astype(np.float32), 5126, "VEC3", 34962),
+                       "JOINTS_0": g.acc(fj, 5121, "VEC4", 34962),
+                       "WEIGHTS_0": g.acc(fw, 5126, "VEC4", 34962)},
+        "indices": g.acc(ftris.astype(np.uint16).reshape(-1), 5123, "SCALAR", 34963),
+        "material": len(mats) - 1, "mode": 4,
+        "targets": [{"POSITION": g.acc(ftargets[k].astype(np.float32), 5126, "VEC3", 34962, minmax=True)} for k in FACE_KEYS],
+    }
+    tri_total += len(ftris)
+
+    # nodes: the bones, then the skinned meshes
     nodes = []
     for name, parent, pos in BONES:
         local = np.array(pos) - (BPOS[parent] if parent else 0)
@@ -982,6 +1115,7 @@ def build():
     skin = {"joints": list(range(len(BONES))), "skeleton": 0, "inverseBindMatrices": g.acc(ibm, 5126, "MAT4")}
     mesh_node = len(nodes)
     nodes.append({"name": "IX", "mesh": 0, "skin": 0})
+    nodes.append({"name": "IX_face", "mesh": 1, "skin": 0})
 
     animations = []
     for name, length, fn in ANIMS:
@@ -1010,9 +1144,11 @@ def build():
     doc = {
         "asset": {"version": "2.0", "generator": "Driftwide make_ix.py"},
         "scene": 0,
-        "scenes": [{"name": "IX", "nodes": [0, mesh_node]}],
+        "scenes": [{"name": "IX", "nodes": [0, mesh_node, mesh_node + 1]}],
         "nodes": nodes,
-        "meshes": [{"name": "IX", "primitives": primitives}],
+        "meshes": [{"name": "IX", "primitives": primitives},
+                   {"name": "IX_face", "primitives": [face_prim], "weights": [0.0] * len(FACE_KEYS),
+                    "extras": {"targetNames": list(FACE_KEYS)}}],
         "skins": [skin],
         "materials": mats,
         "images": [{"bufferView": img_view, "mimeType": "image/png", "name": "ix_face"}],

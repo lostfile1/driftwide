@@ -34,6 +34,7 @@ type Player struct {
 	pos   [3]float64
 	yaw   float64
 	anim  int
+	face  int // expression, relayed as-is (0-7)
 	moved time.Time
 
 	// last position inside the charted (saved) world; used when a player
@@ -50,10 +51,10 @@ type Player struct {
 
 	up *upload
 
-	chunkBucket, buildBucket, pasteBucket, chatBucket, shoutBucket, terrainBucket, nameBucket, useBucket *Bucket
-	travelBucket, mapBucket                                                                              *Bucket
-	avatarBucket, avatarGetBucket, miscBucket                                                            *Bucket
-	strikes                                                                                              int
+	chunkBucket, buildBucket, pasteBucket, chatBucket, shoutBucket, terrainBucket, nameBucket, useBucket, photoBucket, fishBucket *Bucket
+	travelBucket, mapBucket                                                                                                       *Bucket
+	avatarBucket, avatarGetBucket, miscBucket                                                                                     *Bucket
+	strikes                                                                                                                       int
 }
 
 func (p *Player) notice(text string) {
@@ -74,9 +75,11 @@ type Hub struct {
 	ipMu    sync.Mutex
 	ipConns map[string]int
 
-	certPEM string
-	cfgPath string
-	spots   *SpotBook
+	certPEM   string
+	cfgPath   string
+	spots     *SpotBook
+	landmarks *LandmarkBook // player-made, hidden (userlandmarks.go)
+	photos    *PhotoBook    // albums for postcards and frames (photos.go)
 
 	authMu     sync.Mutex
 	authRecent float64
@@ -92,6 +95,8 @@ func NewHub(cfg Config) (*Hub, error) {
 	h.hist = NewHistory(cfg.DataDir, h.disk, cfg.HistoryDays)
 	h.rec = LoadRecords(disk, cfg.DataDir)
 	h.spots = loadSpots(cfg.DataDir)
+	h.landmarks = loadLandmarks(cfg.DataDir)
+	h.photos = loadPhotos(cfg.DataDir)
 	h.store, err = NewStore(disk, &h.cfg)
 	if err != nil {
 		return nil, err
@@ -341,7 +346,7 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 	p := &Player{
 		id: h.nextID, fp: fp, short: fp[:16], name: Display(acct.Name, fp), nick: acct.Name, conn: c, admin: admin, role: role, perms: perms,
 		color: int(fp[0]) % 8, avatar: acct.Avatar, moved: time.Now(),
-		chunkBucket: NewBucket(60, 300), buildBucket: NewBucket(10, 30), useBucket: NewBucket(4, 8), travelBucket: NewBucket(0.2, 2), mapBucket: NewBucket(0.5, 3), nameBucket: NewBucket(1.0/20, 2), terrainBucket: NewBucket(3000, 6000), pasteBucket: NewBucket(40, 512), chatBucket: NewBucket(1, 6),
+		chunkBucket: NewBucket(60, 300), buildBucket: NewBucket(10, 30), useBucket: NewBucket(4, 8), photoBucket: NewBucket(4, 20), fishBucket: NewBucket(1.0/3, 2), travelBucket: NewBucket(0.2, 2), mapBucket: NewBucket(0.5, 3), nameBucket: NewBucket(1.0/20, 2), terrainBucket: NewBucket(3000, 6000), pasteBucket: NewBucket(40, 512), chatBucket: NewBucket(1, 6),
 		shoutBucket: NewBucket(0.1, 2), avatarBucket: NewBucket(1.0/30, 2), avatarGetBucket: NewBucket(2, 20),
 		miscBucket: NewBucket(4, 10),
 	}
@@ -364,10 +369,12 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 			journal = append(journal, M{"key": key, "name": d.Name, "type": d.Type, "c": d.C, "p": d.P, "first_by": d.By})
 		}
 	}
+	journal = append(journal, h.foundLandmarks(acct)...)
 	c.Send(M{
 		"t": "welcome", "id": p.id, "fp": fp[:16], "name": p.name, "nick": p.nick, "tag": fp[:6], "seed": h.seed,
 		"server": h.cfg.ServerName, "motd": h.cfg.MOTD, "admin": admin, "role": role, "perms": permList(perms), "color": p.color,
 		"spawn": M{"c": p.chunk, "p": p.pos}, "limits": h.cfg.Limits, "journal": journal, "seen": seenList(acct), "critters": h.cfg.Critters,
+		"postcards": h.postcardList(acct), "album": h.albumIDs(p.fp), "caught": caughtOf(acct),
 		"avatar": p.avatar, "max_radius": h.cfg.MaxRadiusChunks,
 		"time": h.worldTime(), "frozen": h.rec.Meta.TimeFrozen, "weather": h.rec.Meta.Weather, "day_len": h.cfg.DayLengthMin * 60, "spots": h.spotList(), "max_players": h.cfg.MaxPlayers,
 		"pre": h.cfg.prefixFor(role).Tag, "pc": h.cfg.prefixFor(role).Color,
@@ -464,6 +471,16 @@ func (h *Hub) handle(p *Player, in *In) {
 		h.onDiscover(p, in)
 	case "spot":
 		h.onSpot(p, in)
+	case "catch":
+		h.onCatch(p, in)
+	case "photo_up":
+		h.onPhotoUp(p, in)
+	case "photo_get":
+		h.onPhotoGet(p, in)
+	case "postcard":
+		h.onPostcard(p, in)
+	case "frame":
+		h.onFrame(p, in)
 	case "blackout":
 		// stamina ran out in Uncharted Waters: wash ashore at the last charted spot
 		if p.miscBucket.Allow(1) {
@@ -521,9 +538,11 @@ func (h *Hub) onState(p *Player, in *In) {
 		}
 	}
 	p.chunk, p.pos, p.yaw, p.anim, p.moved = c, pos, in.Yaw, in.Anim, now
+	p.face = in.Face & 7
 	if h.store.IsExplored(c[0], c[1]) && pos[1] > -20 {
 		p.chartC, p.chartP = c, pos
 	}
+	h.checkLandmarks(p)
 }
 
 func (h *Hub) onChunks(p *Player, in *In) {
@@ -614,7 +633,7 @@ func (h *Hub) tickLoop() {
 				if o == p || chebyshev(o.chunk, p.chunk) > r {
 					continue
 				}
-				list = append(list, []any{o.id, o.chunk[0], o.chunk[1], r2(o.pos[0]), r2(o.pos[1]), r2(o.pos[2]), r2(o.yaw), o.anim})
+				list = append(list, []any{o.id, o.chunk[0], o.chunk[1], r2(o.pos[0]), r2(o.pos[1]), r2(o.pos[2]), r2(o.yaw), o.anim, o.face})
 			}
 			if len(list) > 0 {
 				p.conn.Send(M{"t": "states", "s": list})

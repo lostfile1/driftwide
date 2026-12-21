@@ -50,19 +50,24 @@ v = doc["bufferViews"][img_info["bufferView"]]
 tex = np.asarray(Image.open(io.BytesIO(BIN[v["byteOffset"]:v["byteOffset"] + v["byteLength"]])).convert("RGB"), float) / 255
 
 prims = []
-for p in doc["meshes"][0]["primitives"]:
-    at = p["attributes"]
-    mat = doc["materials"][p["material"]]
-    pbr = mat["pbrMetallicRoughness"]
-    col = np.array(pbr.get("baseColorFactor", [1, 1, 1, 1])[:3])
-    col = np.where(col <= 0.0031308, col * 12.92, 1.055 * col ** (1 / 2.4) - 0.055)   # back to sRGB
-    prims.append({
-        "pos": acc(at["POSITION"]).astype(float), "nrm": acc(at["NORMAL"]).astype(float),
-        "uv": acc(at["TEXCOORD_0"]).astype(float) if "TEXCOORD_0" in at else None,
-        "j": acc(at["JOINTS_0"]).astype(int), "w": acc(at["WEIGHTS_0"]).astype(float),
-        "idx": acc(p["indices"]).astype(int).reshape(-1, 3), "col": col,
-        "tex": "baseColorTexture" in pbr, "double": mat.get("doubleSided", False),
-    })
+mesh_ids = sorted({n["mesh"] for n in nodes if "mesh" in n})
+for mid in mesh_ids:
+    names = doc["meshes"][mid].get("extras", {}).get("targetNames", [])
+    for p in doc["meshes"][mid]["primitives"]:
+        at = p["attributes"]
+        mat = doc["materials"][p["material"]]
+        pbr = mat["pbrMetallicRoughness"]
+        col = np.array(pbr.get("baseColorFactor", [1, 1, 1, 1])[:3])
+        col = np.where(col <= 0.0031308, col * 12.92, 1.055 * col ** (1 / 2.4) - 0.055)   # back to sRGB
+        prims.append({
+            "pos": acc(at["POSITION"]).astype(float), "nrm": acc(at["NORMAL"]).astype(float),
+            "uv": acc(at["TEXCOORD_0"]).astype(float) if "TEXCOORD_0" in at else None,
+            "j": acc(at["JOINTS_0"]).astype(int), "w": acc(at["WEIGHTS_0"]).astype(float),
+            "idx": acc(p["indices"]).astype(int).reshape(-1, 3), "col": col,
+            "tex": "baseColorTexture" in pbr, "double": mat.get("doubleSided", False),
+            "targets": {names[i] if i < len(names) else str(i): acc(t["POSITION"]).astype(float)
+                        for i, t in enumerate(p.get("targets", []))},
+        })
 
 
 def quat_mat(q):
@@ -108,23 +113,27 @@ def pose(anim_name, t):
     return np.array([g(j) @ ibm[i] for i, j in enumerate(joints)])
 
 
-def render(anim_name, t, yaw, W=300, H=420):
+def render(anim_name, t, yaw, W=300, H=420, shift=0.0, face=None, zoom=1.0, look_y=None):
     mats = pose(anim_name, t)
     cy, sy = math.cos(yaw), math.sin(yaw)
     R = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
     img = np.ones((H, W, 3)) * np.array([0.93, 0.92, 0.88])
     zb = np.full((H, W), -1e9)
-    scale = H / 2.4
+    scale = H / 2.4 * zoom
     light = np.array([0.4, 0.7, 0.6]); light /= np.linalg.norm(light)
     for p in prims:
+        base = p["pos"].copy()
+        for k, w in (face or {}).items():
+            if k in p["targets"]:
+                base = base + p["targets"][k] * w
         M = np.einsum("vk,vkab->vab", p["w"], mats[p["j"]])
-        P = np.einsum("vab,vb->va", M[:, :3, :3], p["pos"]) + M[:, :3, 3]
+        P = np.einsum("vab,vb->va", M[:, :3, :3], base) + M[:, :3, 3]
         N = np.einsum("vab,vb->va", M[:, :3, :3], p["nrm"])
         P = P @ R.T
         N = N @ R.T
         N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
-        sx = W / 2 + P[:, 0] * scale     # viewer at +Z looking toward -Z: +X is on the right
-        syy = H - 0.06 * H - P[:, 1] * scale
+        sx = W / 2 + (P[:, 0] + shift) * scale     # viewer at +Z looking toward -Z: +X is on the right
+        syy = (H - 0.06 * H - P[:, 1] * scale) if look_y is None else (H / 2 - (P[:, 1] - look_y) * scale)
         for tri in p["idx"]:
             x = sx[tri]; y = syy[tri]; z = P[tri, 2]
             area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])

@@ -59,6 +59,7 @@ type In struct {
 	P      []float64 `json:"p"`
 	Yaw    float64   `json:"yaw"`
 	Anim   int       `json:"anim"`
+	Face   int       `json:"face"` // expression: 0 normal, 1 happy, 2 angry, 3 surprised (see the game's avatar.gd)
 	Chunks [][]int64 `json:"chunks"`
 	Kind   int       `json:"k"`
 	Rot    int       `json:"r"`
@@ -79,6 +80,12 @@ type In struct {
 	Size int    `json:"size"`
 	I    int    `json:"i"`
 	D    string `json:"d"`
+
+	// photos and postcards
+	Img   string `json:"img"`   // a JPEG, base64
+	Photo string `json:"photo"` // a photo's id
+	To    string `json:"to"`    // a player's name (or name#tag)
+	Note  string `json:"note"`
 }
 
 // BuildReq is one piece inside a build_many (paste) request.

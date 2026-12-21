@@ -48,6 +48,8 @@ type filePlayers struct {
 	MaxPlots       int     `json:"max_plots"`
 	MaxPieces      int     `json:"max_pieces"`
 	MaxSpots       int     `json:"max_spots"`
+	MaxLandmarks   int     `json:"max_landmarks"` // hidden landmarks each player can make (0 = none)
+	MaxPhotos      int     `json:"max_photos"`    // photos each player can keep for postcards and frames (0 = none)
 	ChatRadius     float64 `json:"chat_radius"`
 }
 
@@ -111,7 +113,7 @@ func toFile(c Config) fileConfig {
 		World: fileWorld{Seed: c.Seed, MaxStorageMB: c.MaxStorageMB, MinFreeMB: c.MinFreeMB,
 			MaxRadiusChunks: c.MaxRadiusChunks, DayLengthMin: c.DayLengthMin, Critters: c.Critters, Generation: c.WorldGen},
 		Players: filePlayers{AllowFlight: l.AllowFlight, AllowPlotRadio: c.AllowPlotRadio, MaxPlots: c.MaxClaimsPerPlayer,
-			MaxPieces: c.MaxPiecesPerPlayer, MaxSpots: c.MaxSpotsPerPlayer, ChatRadius: l.SayRadius},
+			MaxPieces: c.MaxPiecesPerPlayer, MaxSpots: c.MaxSpotsPerPlayer, MaxLandmarks: c.MaxLandmarksPerPlayer, MaxPhotos: c.MaxPhotosPerPlayer, ChatRadius: l.SayRadius},
 		Building: fileBuilding{MaxPiecesPerChunk: l.MaxPiecesPerChunk, BuildReach: l.BuildReach, TerrainReach: l.TerrainReach,
 			BrushMax: l.BrushMax, TerrainMinCM: l.TerrainMinCM, TerrainMaxCM: l.TerrainMaxCM},
 		Avatars: fileAvatars{MaxKB: l.AvatarMaxKB, MaxTris: l.AvatarMaxTris, MinHeight: l.AvatarMinHeight,
@@ -136,6 +138,8 @@ func (f fileConfig) apply(c *Config) {
 	c.Critters = f.World.Critters
 	c.Limits.AllowFlight, c.AllowPlotRadio = f.Players.AllowFlight, f.Players.AllowPlotRadio
 	c.MaxClaimsPerPlayer, c.MaxPiecesPerPlayer, c.MaxSpotsPerPlayer = f.Players.MaxPlots, f.Players.MaxPieces, f.Players.MaxSpots
+	c.MaxLandmarksPerPlayer = f.Players.MaxLandmarks
+	c.MaxPhotosPerPlayer = f.Players.MaxPhotos
 	c.Limits.SayRadius = f.Players.ChatRadius
 	b := f.Building
 	c.Limits.MaxPiecesPerChunk, c.Limits.BuildReach, c.Limits.TerrainReach = b.MaxPiecesPerChunk, b.BuildReach, b.TerrainReach

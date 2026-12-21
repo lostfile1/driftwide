@@ -36,9 +36,16 @@ var spots: Array = []
 var max_players := 0
 var spot_markers: SpotMarkers
 var interact: Interactive
+var photos: Photos
+var album: Array = []              # your photo ids on this server
+var _photo_n := 0                  # upload numbers, to match photo_ok replies
+var _photo_pending := {}           # upload number -> {"to", "note"} ("" to: just keep it)
+var fishing: Fishing
+var night_life: NightLife
 var wildlife: Wildlife
 var seen: Array = []         # collection journal: species ids you've noted down
 var critters_on := true      # the server's "critters" setting
+var caught := {}             # fishing: species id -> how many you've caught
 var _last_plot := ""
 var sun: DirectionalLight3D
 var env: Environment
@@ -149,7 +156,19 @@ func _ready() -> void:
 	photo.world = world
 	photo.ui = ui
 	photo.saved.connect(func(path: String) -> void: ui.add_chat("sys", "", "Saved " + ProjectSettings.globalize_path(path)))
+	photo.postcard.connect(func(img: Image) -> void:
+		photo.exit()
+		ui.postcards.set_meta("img", img)
+		ui.postcards.open_send(img))
 	add_child(photo)
+
+	photos = Photos.new()
+	photos.net = net
+	add_child(photos)
+	photos.loaded.connect(func(_id: String) -> void: ui.postcards._refresh_textures())
+	ui.postcards.send.connect(func(to: String, note: String) -> void: _upload_photo(to, note))
+	ui.postcards.keep.connect(func() -> void: _upload_photo("", ""))
+	ui.postcards.frame_pick.connect(_on_frame_pick)
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -217,7 +236,7 @@ func _setup_input() -> void:
 		"move_right": [KEY_D, KEY_RIGHT], "jump": [KEY_SPACE], "sprint": [KEY_SHIFT], "dive": [KEY_CTRL],
 		"build_toggle": [KEY_B], "next_piece": [KEY_E], "prev_piece": [KEY_Q], "rotate_piece": [KEY_R],
 		"color_piece": [KEY_C], "chat": [KEY_T, KEY_ENTER], "players": [KEY_TAB], "journal": [KEY_J],
-		"help": [KEY_F1], "emote_wave": [KEY_1], "emote_dance": [KEY_2], "emote_sit": [KEY_3], "use": [KEY_F],
+		"help": [KEY_F1], "emote_wave": [KEY_1], "emote_dance": [KEY_2], "emote_sit": [KEY_3], "face_happy": [KEY_4], "face_angry": [KEY_5], "face_surprised": [KEY_6], "use": [KEY_F],
 		"camera_toggle": [KEY_V], "command": [KEY_SLASH],
 		"grid_cycle": [KEY_N], "build_raise": [KEY_PAGEUP], "build_lower": [KEY_PAGEDOWN], "undo": [KEY_Z],
 		"tool_paint": [KEY_P], "tool_select": [KEY_K], "tool_paste": [KEY_L], "catalog": [KEY_G],
@@ -352,6 +371,29 @@ func _world_pos() -> Vector3:
 	return Vector3(float(c.x) * 32.0 + lp.x, lp.y, float(c.y) * 32.0 + lp.z)
 
 
+## Upload the photo just taken (as a small JPEG); when the server answers
+## with its id, send it as a postcard (or just keep it in the album).
+func _upload_photo(to: String, note: String) -> void:
+	var img: Image = ui.postcards.get_meta("img", null)
+	if img == null:
+		return
+	var b64 := Photos.to_jpeg_b64(img)
+	if b64 == "":
+		ui.toast("That photo is too big to send.")
+		return
+	_photo_n += 1
+	_photo_pending[_photo_n] = {"to": to, "note": note}
+	net.send({"t": "photo_up", "img": b64, "n": _photo_n})
+	ui.toast("Sending your postcard..." if to != "" else "Saving to your album...")
+
+
+## A Photo Frame's new picture, chosen in the picker.
+func _on_frame_pick(photo_id: String) -> void:
+	var target = ui.postcards.get_meta("frame", null)
+	if target is Array and (target as Array).size() == 3:
+		net.send({"t": "frame", "c": [int(target[0]), int(target[1])], "id": int(target[2]), "photo": photo_id})
+
+
 func _save_options() -> void:
 	var cf := ConfigFile.new()
 	cf.load(SETTINGS)
@@ -436,6 +478,12 @@ func _on_welcome(msg: Dictionary) -> void:
 	var sn = msg.get("seen", [])
 	seen = sn if sn is Array else []
 	critters_on = bool(msg.get("critters", true))
+	var cg = msg.get("caught", {})
+	caught = cg if cg is Dictionary else {}
+	album = msg.get("album", [])
+	ui.postcards.album = album
+	ui.postcards.cards = msg.get("postcards", [])
+	ui.postcards.fill_inbox()
 	world.clear_all()
 	world.origin = Vector2i.ZERO
 	world.setup(int(msg["seed"]), net, int(limits.get("view_radius", 5)))
@@ -518,6 +566,23 @@ func _on_welcome(msg: Dictionary) -> void:
 	wildlife.active = critters_on
 	add_child(wildlife)
 	interact.wildlife = wildlife
+	if fishing:
+		fishing.queue_free()
+	fishing = Fishing.new()
+	fishing.world = world
+	fishing.player = player
+	fishing.net = net
+	fishing.ui = ui
+	fishing.wildlife = wildlife
+	add_child(fishing)
+	if night_life:
+		night_life.queue_free()
+	night_life = NightLife.new()
+	night_life.world = world
+	night_life.player = player
+	night_life.sky = sky
+	world.add_child(night_life)
+	interact.fishing = fishing
 	add_child(interact)
 	# older servers send no permissions: treat that as "can do everything"
 	_set_perms(str(msg.get("role", "member")), msg.get("perms", ["*"]), false)
@@ -531,7 +596,7 @@ func _on_welcome(msg: Dictionary) -> void:
 	ui.add_chat("event", "", str(msg.get("motd", "")))
 	ui.add_chat("sys", "", "Press F1 for controls. Your name here: " + str(msg["name"]))
 	ui.set_journal(journal)
-	ui.set_collection(seen, critters_on)
+	ui.set_collection(seen, critters_on, caught)
 	_refresh_players()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -578,6 +643,13 @@ func _on_disconnected(reason: String) -> void:
 	if interact:
 		interact.queue_free()
 		interact = null
+	if fishing:
+		fishing.queue_free()
+		fishing = null
+	if night_life:
+		night_life.queue_free()
+		night_life = null
+	NightLife.night = 0.0
 	if wildlife:
 		wildlife.clear()
 		wildlife.queue_free()
@@ -657,26 +729,69 @@ func _on_message(msg: Dictionary) -> void:
 			var c: Array = msg["c"]
 			var p: Array = msg["p"]
 			player.teleport(Vector2i(int(c[0]), int(c[1])), Vector3(float(p[0]), float(p[1]), float(p[2])))
+		"photo":
+			photos.on_photo(msg)
+		"photo_ok":
+			album = msg.get("album", album)
+			ui.postcards.album = album
+			var job: Dictionary = _photo_pending.get(int(msg.get("n", 0)), {})
+			_photo_pending.erase(int(msg.get("n", 0)))
+			if str(job.get("to", "")) != "":
+				net.send({"t": "postcard", "photo": str(msg.get("photo", "")), "to": job["to"], "note": job.get("note", "")})
+			else:
+				ui.toast("Kept in your album. Put it on a Photo Frame (build menu, Signs), then press F on the frame.")
+		"album":
+			album = msg.get("album", [])
+			ui.postcards.album = album
+		"postcard":
+			var card: Dictionary = msg.get("card", {})
+			ui.postcards.add_card(card)
+			ui.toast("A postcard from %s!  (Esc, then Postcards)" % str(card.get("from", "someone")))
+			audio.chime()
+		"frame":
+			world.on_frame(msg)
+		"caught":
+			if fishing:
+				fishing.on_caught(msg)
+			var cid := str(msg.get("sp", ""))
+			caught[cid] = int(msg.get("count", int(caught.get(cid, 0)) + 1))
+			ui.set_collection(seen, critters_on, caught)
+			if bool(msg.get("new", false)) and not seen.has(cid):
+				seen.append(cid)
+				if wildlife:
+					wildlife.seen[cid] = true
+				ui.set_collection(seen, critters_on, caught)
+			audio.chime()
 		"critters":
 			critters_on = bool(msg.get("on", true))
 			if wildlife:
 				wildlife.active = critters_on
-			ui.set_collection(seen, critters_on)
+			ui.set_collection(seen, critters_on, caught)
 		"spotted":
 			var id := str(msg.get("sp", ""))
 			if not seen.has(id):
 				seen.append(id)
 			if wildlife:
 				wildlife.seen[id] = true
-			ui.set_collection(seen, critters_on)
+			ui.set_collection(seen, critters_on, caught)
 			ui.toast("New in your journal: %s  (%d of %d)" % [str(Wildlife.info(id).get("name", id)), int(msg.get("n", seen.size())), int(msg.get("of", Wildlife.SPECIES.size()))])
 			audio.chime()
 		"journal_add":
 			var e: Dictionary = msg["entry"]
 			journal.append(e)
 			ui.set_journal(journal)
-			ui.toast("Discovered: " + str(e.get("name", "")))
-			audio.chime()
+			if bool(msg.get("quiet", false)):
+				pass   # your own new landmark: the server already said so in chat
+			elif str(e.get("type", "")) == "made":
+				ui.toast("You found a hidden landmark: %s, made by %s" % [str(e.get("name", "")), str(e.get("made_by", ""))])
+				audio.chime()
+			else:
+				ui.toast("Discovered: " + str(e.get("name", "")))
+				audio.chime()
+		"journal_remove":
+			var key := str(msg.get("key", ""))
+			journal = journal.filter(func(x: Dictionary) -> bool: return str(x.get("key", "")) != key)
+			ui.set_journal(journal)
 		"avatar":
 			var id := int(msg["id"])
 			if id != my_id:
@@ -907,7 +1022,8 @@ func _on_states(list: Array) -> void:
 		var r: RemotePlayer = remotes[id]
 		var c := Vector2i(int(s[1]), int(s[2]))
 		r.visible = true
-		r.set_state(world.chunk_to_local(c, Vector3(float(s[3]), float(s[4]), float(s[5]))), float(s[6]), int(s[7]))
+		r.set_state(world.chunk_to_local(c, Vector3(float(s[3]), float(s[4]), float(s[5]))), float(s[6]), int(s[7]),
+			int(s[8]) if s.size() > 8 else 0)
 
 
 func _refresh_players() -> void:
@@ -1087,6 +1203,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_cancel"):
 			_resume()
 		return
+	if ui.postcards.open:
+		if event.is_action_pressed("ui_cancel"):
+			ui.postcards.close()
+		return
 	if ui.chat_open:
 		if event.is_action_pressed("ui_cancel"):
 			ui.close_chat()
@@ -1188,7 +1308,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if player == null or world.gen == null:
 		return
-	player.input_enabled = not (ui.chat_open or ui.prompt_open or ui.catalog_open or ui.pause_open or photo.active or ui.plot_open)
+	player.input_enabled = not (ui.chat_open or ui.prompt_open or ui.catalog_open or ui.pause_open or photo.active or ui.plot_open
+		or ui.postcards.open)
 	if interact:
 		interact.enabled = player.input_enabled and not builder.active and not terrain.active
 	_update_perf(delta)

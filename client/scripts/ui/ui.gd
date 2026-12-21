@@ -86,6 +86,7 @@ var plot_open: bool:
 var _opts := {}          # control widgets by setting key
 var _settings := {}
 var prompt_open := false
+var postcards: PostcardsUI       # the postcard card, inbox tab and frame picker
 
 
 func _ready() -> void:
@@ -97,6 +98,8 @@ func _ready() -> void:
 	add_child(_root)
 	_build_title()
 	_build_hud()
+	postcards = PostcardsUI.new()
+	_root.add_child(postcards)
 
 
 # ------------------------------------------------------------ styling
@@ -567,13 +570,13 @@ func _build_hud() -> void:
 	var help := _make_side_panel("help", "How to play")
 	help.text = """[b]WASD[/b] move   [b]Shift[/b] run   [b]Space[/b] jump / swim up   [b]Ctrl[/b] dive
 [b]Double-tap Space[/b] fly (Space up, Ctrl down, Shift fast; land to stop)
-[b]F[/b] use: sit on seats, open doors, switch lamps and fires, play the jukebox
+[b]F[/b] use: sit on seats, open doors, switch lamps and fires, play the jukebox, choose a frame's photo; at the water's edge, fish
 [b]M[/b] mini map zoom / hide   [b]O[/b] plot panel   [b]Esc[/b] menu: settings, Spots, players
-[b]F2[/b] photo mode   [b]F12[/b] screenshot   [b]F3[/b] performance info   [b]F4[/b] coordinates (Ctrl+F4 copies a /goto)
+[b]F2[/b] photo mode (take a picture, then [b]P[/b] sends it as a postcard)   [b]F12[/b] screenshot   [b]F3[/b] performance info   [b]F4[/b] coordinates (Ctrl+F4 copies a /goto)
 [b]Mouse[/b] look   [b]Wheel[/b] zoom   [b]V[/b] first person
 [b]T[/b] or [b]Enter[/b] chat   [b]Tab[/b] who's online   [b]J[/b] journal
-[b]1 2 3[/b] wave / dance / sit
-[b]B[/b] build mode, then [b]G[/b] catalog (47 pieces)  [b]Q/E[/b] piece  [b]R[/b] rotate 15° (Shift back)  [b]C[/b] colour
+[b]1 2 3[/b] wave / dance / sit   [b]4 5 6[/b] happy / angry / surprised face
+[b]B[/b] build mode, then [b]G[/b] catalog (51 pieces)  [b]Q/E[/b] piece  [b]R[/b] rotate 15° (Shift back)  [b]C[/b] colour
    [b]LMB[/b] place  [b]RMB[/b] remove  [b]MMB[/b] pick  [b]N[/b] grid size  [b]Shift+wheel[/b] height  [b]Z[/b] undo
    [b]P[/b] paint  [b]K[/b] copy an area (two clicks)  [b]L[/b] paste  /bp save|load NAME blueprints
    Aim at a piece and the new one snaps flush against it.
@@ -584,6 +587,7 @@ func _build_hud() -> void:
 Everyone appears as [b]nickname#tag[/b]; the tag comes from your key. [b]/name[/b] changes your nickname.
    When two people share a nickname, use the tag: [b]/w Kai#3fa91c hi[/b]
 [b]/claim[/b] makes the chunk your plot, [b]/trust name[/b] lets friends build there
+[b]/landmark make NAME[/b] hides a landmark on your plot: no marker, others find it by walking up to it
 [b]F1[/b] this help
 
 Glowing landmarks are scattered across the islands: find them first and
@@ -766,6 +770,10 @@ func _build_pause() -> void:
 	_players_box = VBoxContainer.new()
 	_players_box.name = "Players"
 	tabs.add_child(_players_box)
+	var inbox := VBoxContainer.new()
+	inbox.name = "Postcards"
+	tabs.add_child(inbox)
+	postcards.attach_inbox(inbox)
 	_opts["mouse_sens"] = _slider(v, "Mouse sensitivity", 1, 20, 1)
 	_opts["invert_y"] = _check(v, "Invert mouse Y")
 	_opts["fov"] = _slider(v, "Field of view", 55, 100, 1)
@@ -974,16 +982,23 @@ func set_players(names: Array, max_players: int = 0) -> void:
 
 func set_journal(entries: Array) -> void:
 	var lines: Array = []
+	var made: Array = []
 	for e in entries:
 		var c: Array = e.get("c", [0, 0])
-		lines.append("[color=#ffb060]%s[/color]\n   chunk %d, %d · first found by %s" % [e.get("name", "?"), int(c[0]), int(c[1]), e.get("first_by", "?")])
+		if str(e.get("type", "")) == "made":
+			# hidden by another player: who made it, and how to get back
+			made.append("[color=#9fe0c0]%s[/color]\n   made by %s · /landmark go %s" % [e.get("name", "?"), e.get("made_by", "?"), e.get("name", "")])
+		else:
+			lines.append("[color=#ffb060]%s[/color]\n   chunk %d, %d · first found by %s" % [e.get("name", "?"), int(c[0]), int(c[1]), e.get("first_by", "?")])
 	_journal_landmarks = "You haven't found any landmarks yet. Look for the glow." if lines.is_empty() else "\n".join(lines)
+	if not made.is_empty():
+		_journal_landmarks += "\n\n[b]Hidden by players[/b]\n" + "\n".join(made)
 	_show_journal()
 
 
 ## The collection half of the journal: what you've spotted, and hints for
 ## what you haven't (press F when you see a critter or flower).
-func set_collection(seen: Array, on: bool = true) -> void:
+func set_collection(seen: Array, on: bool = true, caught: Dictionary = {}) -> void:
 	var lines: Array = ["[b]Collection[/b]  %d of %d spotted   [color=#9fb4c8](F to note one down)[/color]" % [seen.size(), Wildlife.SPECIES.size()]]
 	if not on:
 		lines[0] = "[b]Collection[/b]  %d of %d spotted   [color=#9fb4c8](critters are turned off on this server; your journal is kept)[/color]" % [seen.size(), Wildlife.SPECIES.size()]
@@ -993,7 +1008,8 @@ func set_collection(seen: Array, on: bool = true) -> void:
 			if sp["cat"] != cat:
 				continue
 			if seen.has(sp["id"]):
-				row.append("[color=#ffb060]%s[/color]" % sp["name"])
+				var times := int(caught.get(sp["id"], 0))
+				row.append("[color=#ffb060]%s[/color]" % sp["name"] + ("  [color=#9fb4c8]×%d[/color]" % times if times > 0 else ""))
 			elif float(sp.get("min", 0.0)) > 0.0:
 				row.append("[color=#7d8a96]??? (far out, %d km+)[/color]" % int(float(sp["min"]) / 1000.0))
 			elif bool(sp.get("night", false)):

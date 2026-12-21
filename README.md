@@ -280,6 +280,23 @@ Roles are stored with each player's account in `data/accounts.json`, so they sur
 - **Emotes:** `1` wave, `2` dance, `3` sit.
 - **Press F to use things:** sit on benches, chairs, hammocks and beds (move to get up); open and close doors; switch lamps and fires off and on; play the jukebox. Everyone nearby sees doors swing and lamps change, and hears the same tune.
 - **Landmarks:** monoliths, stone circles, great banyans and sunken shrines appear in about 45% of 8 × 8-chunk regions. They glow, and the server verifies you're actually standing at one. The first discoverer's name goes into everyone's journal (`J`).
+- **Faces:** press **4** for happy, **5** angry, **6** surprised (a few seconds; the same key again stops). Waving and dancing look happy by themselves, and everyone blinks. Other players see your face.
+  - The default islander has these built in.
+  - Custom avatars use shape keys (blend shapes) named `happy`, `angry`, `surprised` and `blink`, or names containing `joy`, `smile`, `mad`, `surprise`, `shock` or `eyes_closed`. Most avatar tools (Blender, VRoid, Ready Player Me) export shape keys. Models without them keep their face. The IX test avatar in `tools/test_avatars` is a working example.
+- **Postcards:** in photo mode (F2), take a picture, then press **P**. Type who it's for and a note on the back, and send it. It arrives even if they're offline: they get a notice, and their postcards are under **Esc → Postcards** (the tab shows how many are new).
+  - Pictures are made small (360 px JPEGs) and kept on the server in your album: 30 per player by default (`players.max_photos`, 0 turns photos off). `/photos` shows how full it is, and `/photos delete 5` removes your 5 oldest.
+  - **Photo Frames** (a new piece under Signs) show one of your photos: build one, look at it and press **F** to choose. Anyone who can build on the plot can change it, and everyone sees it.
+- **Fishing:** stand at the water's edge (on land or a dock), look out over the water and press **F** to cast. When the bobber ducks under, press **F** again quickly to reel it in.
+  - Catches are the collection journal's fish, the far-out ones only far out, and new ones go into your journal. Moving, jumping or swimming packs up.
+  - You hold each catch up for a moment before letting it go, and the journal counts how many of each fish you've caught (Clownfish ×3).
+  - Everyone sees your rod, line and bobber. The rod goes in your right hand: for custom avatars, a bone named like `hand_r`, `RightHand` or `hand.R`, or where the hands would be without one. A `fish` animation plays if the model has one, or its idle.
+- **Night life:** after dusk, fireflies drift over the land around you, a metre or two above the ground. They stay off the sea and the mountaintops, hide from the rain and fade out at dawn. Swimming at night stirs up blue-green sparkles in the water, for every swimmer. It's all in the game, with nothing sent to the server.
+- **Custom avatar swimming and flying:** models with animations are shown exactly as animated, so lie flat in your swim animation. Only models with no animations at all are tipped over by the game.
+- **Hidden landmarks made by players:** stand on your own plot and type `/landmark make Old Lighthouse`.
+  - There's no glow, no marker and nothing on the map. The server notices when someone walks within a few metres of it, and it goes into their journal with its name and who made it.
+  - From then on, `/landmark go Old Lighthouse` (or just `/landmark go old`) takes them back.
+  - Until a landmark is found, nothing about it is sent to anyone's game, not even its name, so it can't be found by digging through game files or guessing names.
+  - Anyone who can make Spots can make 3 (`players.max_landmarks` in `server.json`; 0 turns them off). `/landmark list` shows yours and the ones you've found, and `/landmark remove <name>` deletes one of yours. Staff with `manage_spots` can see every landmark with `/landmark all` and remove any of them (logged).
 - **Collection journal (`J`):** 25 birds, fish, shells and flowers live around the world: shells and crabs on the wet sand, fish in the shallows, flowers inland, birds wheeling overhead. Look at one and press **F** to note it down.
   - Everybody finds the same critter in the same place, because where they live comes from the world seed.
   - A couple only come out after dark.
@@ -292,7 +309,7 @@ Roles are stored with each player's account in `data/accounts.json`, so they sur
 
 Press **B** for build mode and **G** for the catalog.
 
-- **50 pieces in 7 categories:**
+- **51 pieces in 7 categories:**
   - Structure: floors, walls, windows, door frames and doors that open, arches, pillars, beams, fences, railings, stairs, ramps, ladders
   - Roofs: slope, steep, peak, flat, thatch hut, thatch slope
   - Docks & beach: dock planks and posts, rope bridges, umbrellas, surfboards, hammocks, fire pits, campfires (fires flicker and crackle)
@@ -363,7 +380,8 @@ Press **H** for terrain mode. A ring on the ground shows your brush: teal where 
 ## Getting around
 
 - **Flight:** double-tap Space to fly. Space rises, Ctrl descends, and Shift flies fast. Touching the ground ends flight. Server owners can turn it off with `limits.allow_flight`. Flying over Uncharted Waters still drains your stamina.
-- **Mini map (top right):** north is up, you're the red arrow in the middle and it turns with your camera. The land is drawn on your machine from the world seed. The server adds which land is charted (uncharted land is fogged) and where the plots are: green for yours, teal where you're trusted, orange for others. You'll also see other players (white dots), landmarks you've discovered, and Spots (gold stars). Spots just off the edge are pinned to the border so you can head for them. Press **M** to cycle 192 m → 384 m → 768 m across → hidden; your choice is remembered.
+- **Mini map (top right):** north is up, you're the red arrow in the middle and it turns with your camera. The land is drawn on your machine from the world seed. The server adds which land is charted (uncharted land is fogged) and where the plots are: green for yours, teal where you're trusted, orange for others. It also shows what people have changed, for about 500 m around you: buildings in their colours, and land that's been raised, dug or painted. Building or digging nearby updates it within a couple of seconds. You'll also see other players (white dots), landmarks you've discovered, and Spots (gold stars). Spots just off the edge are pinned to the border so you can head for them. Press **M** to cycle 192 m → 384 m → 768 m across → hidden; your choice is remembered.
+- **Coordinates (F4):** shows where you are in metres from the middle of the world (the same X, Y and Z that `/goto` takes), which way you're facing, your chunk and how far out you are. **Ctrl+F4** copies a `/goto` line for the spot you're standing on, to paste to a friend or keep. The game remembers whether it's shown.
 - **Spots:** `/spot add <name>` shares the place you're standing, as a floating golden star with its name in the world and a star on everyone's mini map. `/spot go <name>` travels there; the start of a name is enough if it's unique. `/spot list` shows them all, `/spot remove <name>` removes one, and `players.max_spots` (default 10) limits how many each player can share.
 
 ## Menu, settings and photos
@@ -410,7 +428,7 @@ You start in first person; V switches to third person.
 
 WASD move · Shift run · Space jump/swim up · Ctrl dive · Mouse look · Wheel zoom · V first person · F use / sit / note down · T/Enter chat · `/` command · Tab players · J journal · F1 help · Esc free mouse
 
-Getting around: double-tap Space fly · M mini map · O plot panel · Esc menu (settings, Spots, players) · F2 photo mode · F12 screenshot · F3 performance info
+Getting around: double-tap Space fly · M mini map · O plot panel · Esc menu (settings, Spots, players) · F2 photo mode · F12 screenshot · F3 performance info · F4 coordinates (Ctrl+F4 copies a `/goto` for where you are)
 
 Terrain mode: H toggle · X plant-clearing brush · 1–8 tool · LMB apply · RMB opposite · [ ] size · - = strength · C material · MMB sample height · Z undo
 
@@ -422,8 +440,8 @@ Each message is a 4-byte big-endian length followed by a JSON object with a `"t"
 
 | Direction | Messages |
 |---|---|
-| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `use`, `terrain`, `chat`, `discover`, `spot`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
-| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `pstate`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `spotted`, `critters`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
+| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `use`, `terrain`, `chat`, `discover`, `spot`, `catch`, `photo_up`, `photo_get`, `postcard`, `frame`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
+| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `pstate`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `journal_remove`, `spotted`, `caught`, `photo`, `photo_ok`, `album`, `postcard`, `frame`, `critters`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
 
 The server is authoritative:
 
@@ -465,6 +483,15 @@ The server is authoritative:
 - An inspect and rollback test passes. A trusted "friend" removes, repaints, builds and digs on someone's plot; `/inspect` reports it all; members can't roll back and nobody can roll back someone above them; `/rollback` restores the removed pieces, the colour and the ground, removes the junk, leaves the piece someone else changed afterwards alone, and is logged.
 - An interactive pieces test passes: doors open and close for everyone, the jukebox goes to the requested tune and keeps it, plain pieces can't be "used", the plot's `use owner` setting keeps visitors out, and you can't use things from across the plot.
 - A critters switch test passes: only admins can use `/critters`, everyone is told, sightings are refused while it's off, and work again once it's back on.
+- A minimap changes test passes: an untouched world reports nothing; a coloured piece and a dug, painted spot show up in the right cell; they're still there after the server saves and forgets the chunk; and a removed piece disappears straight away.
+- A player landmarks test passes: you can only make one on your own plot; names are unique and they can't sit right next to each other; someone far away can't travel to it, even by guessing its name; walking up to it puts it in their journal once, after which `/landmark go` works, by a short name too; only its maker can remove it, and then it leaves journals; and the limit of three holds.
+- A faces, postcards, frames and fishing test passes:
+  - Faces are passed on with movement.
+  - Junk uploads are refused, and so is a full album.
+  - A postcard to an unknown name is refused; one to a player arrives straight away and is kept for later. You can't send someone else's photo, and photos can be fetched by id.
+  - Only someone who can build on the plot can change a frame, and its picture is saved.
+  - Deleting photos shrinks the album.
+  - Catches only count for real fish near your bobber, with the far-out fish only far out. The first catch of a species goes into the journal, and later catches just add to the count.
 - A collection journal test passes: sightings are recorded once, made-up species and sightings from too far away are refused, the far-out species can't be logged near the middle and can be 3 km out.
 - A soak run passed: 16 bots flying outward at 150 m/s for 6 minutes (`tools/soak.sh`).
 - A first-admin test passes: the first player becomes admin and it's saved to `permissions.json`, the second player doesn't, and it never happens a second time, even after a restart with the admin list emptied.

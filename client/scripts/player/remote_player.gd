@@ -52,13 +52,14 @@ func say(text: String) -> void:
 	_bubble_time = 6.0
 
 
-func set_state(scene_pos: Vector3, yaw: float, anim: int) -> void:
+func set_state(scene_pos: Vector3, yaw: float, anim: int, face: int = 0) -> void:
 	if not _has_target or scene_pos.distance_to(position) > 20.0:
 		position = scene_pos
 	_target = scene_pos
 	_target_yaw = yaw
 	_has_target = true
 	avatar.set_anim(anim)
+	avatar.set_face(face)
 
 
 ## Called when the world origin shifts, so interpolation targets move too.

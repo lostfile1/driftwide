@@ -6,20 +6,50 @@ extends Node3D
 ## EVERY client, so nobody can show up as a 300 m giant even with a modded
 ## client. glTF models face +Z (that's the format's rule, and what Blender
 ## exports); our characters face -Z, so custom models are turned around. If the .glb has animations named idle/walk/run/swim/jump/wave/
-## dance/sit they are used; otherwise the model just bobs.
+## dance/sit/fly/tread/fish they are used; otherwise the model just bobs.
+##
+## Faces: custom models change expression through shape keys (blend shapes)
+## with these names, or names containing them: happy (joy, smile, fun),
+## angry (anger, mad), surprised (surprise, shock), blink (eyes_closed,
+## eye_close). Models without them keep their face. The islander has its own.
+##
+## Fishing: the rod goes in the right hand (a bone named like hand_r,
+## RightHand or hand.R), or where the hands would be if there's no such bone.
 
-enum Anim { IDLE, WALK, RUN, SWIM, JUMP, WAVE, DANCE, SIT, FLY, TREAD }
-const ANIM_NAMES := ["idle", "walk", "run", "swim", "jump", "wave", "dance", "sit", "fly", "tread"]
+enum Anim { IDLE, WALK, RUN, SWIM, JUMP, WAVE, DANCE, SIT, FLY, TREAD, FISH }
+const ANIM_NAMES := ["idle", "walk", "run", "swim", "jump", "wave", "dance", "sit", "fly", "tread", "fish"]
 ## if a custom model lacks an animation, try these instead
 const ANIM_FALLBACK := {"tread": ["swim", "idle"], "fly": ["jump", "idle"], "run": ["walk"], "swim": ["idle"],
-	"idle": ["stand", "breath", "rest", "survey", "wait"]}
+	"idle": ["stand", "breath", "rest", "survey", "wait"], "fish": ["idle", "stand"]}
+
+enum Face { NORMAL, HAPPY, ANGRY, SURPRISED }
+const FACE_KEYS := ["happy", "angry", "surprised", "blink"]
+const FACE_ALIASES := {
+	"happy": ["happy", "joy", "smile", "fun"],
+	"angry": ["angry", "anger", "mad"],
+	"surprised": ["surprised", "surprise", "shock"],
+	"blink": ["blink", "eyes_closed", "eyesclosed", "eye_close", "eyeclose"],
+}
+const HAND_BONES := ["hand_r", "hand.r", "righthand", "right_hand", "r_hand", "hand_right", "rhand"]
 
 const SKIN := [Color(0.98, 0.82, 0.68), Color(0.87, 0.66, 0.48), Color(0.68, 0.47, 0.32), Color(0.45, 0.3, 0.2)]
 const SHIRT := [Color(0.95, 0.35, 0.3), Color(0.2, 0.7, 0.75), Color(1.0, 0.75, 0.25), Color(0.5, 0.8, 0.35),
 	Color(0.85, 0.45, 0.85), Color(0.95, 0.6, 0.3), Color(0.3, 0.5, 0.95), Color(0.95, 0.95, 0.9)]
 
 var anim: int = Anim.IDLE
+var face: int = Face.NORMAL
+var fish_target = null          # Vector3 (scene space) for the bobber, or null: in front of you
 var _t := 0.0
+var _face_w := {"happy": 0.0, "angry": 0.0, "surprised": 0.0, "blink": 0.0}
+var _blink_in := 3.0
+var _shapes: Array = []         # custom models: [MeshInstance3D, {face key: blend shape index}]
+var _face_parts := {}           # the islander: eyes, brows, mouth and their resting transforms
+var _skeleton: Skeleton3D
+var _hand_bone := -1
+var _rod: MeshInstance3D
+var _line: MeshInstance3D
+var _bobber: MeshInstance3D
+var _glow: CPUParticles3D       # night: the sea sparkles where you swim
 var _custom: Node3D
 var _player: AnimationPlayer
 var _parts := {}   # fallback rig pivots
@@ -52,12 +82,16 @@ func build_default(color_idx: int) -> void:
 	_parts["head"] = _limb(torso, Vector3(0, 0.62, 0), Vector3(0.32, 0.34, 0.32), skin, Vector3(0, 0.17, 0))
 	var head: Node3D = _parts["head"]
 	_box(head, Vector3(0, 0.02, 0), Vector3(0.14, 0.06, 0.14), shade)                       # neck
+	_face_parts = {}
 	for side in [-1.0, 1.0]:
-		_box(head, Vector3(0.075 * side, 0.2, -0.162), Vector3(0.055, 0.065, 0.012), Color(0.08, 0.06, 0.05))   # eyes
-		_box(head, Vector3(0.075 * side, 0.245, -0.162), Vector3(0.07, 0.018, 0.012), hair.darkened(0.2))     # brows
+		var k := "l" if side < 0.0 else "r"
+		_face_parts["eye_" + k] = _box(head, Vector3(0.075 * side, 0.2, -0.162), Vector3(0.055, 0.065, 0.012), Color(0.08, 0.06, 0.05))
+		_face_parts["brow_" + k] = _box(head, Vector3(0.075 * side, 0.245, -0.162), Vector3(0.07, 0.018, 0.012), hair.darkened(0.2))
 		_box(head, Vector3(0.168 * side, 0.17, 0), Vector3(0.02, 0.08, 0.06), shade)                         # ears
 	_box(head, Vector3(0, 0.15, -0.175), Vector3(0.05, 0.06, 0.04), shade)                    # nose
-	_box(head, Vector3(0, 0.08, -0.162), Vector3(0.1, 0.022, 0.012), Color(0.55, 0.22, 0.2))  # smile
+	_face_parts["mouth"] = _box(head, Vector3(0, 0.08, -0.162), Vector3(0.1, 0.022, 0.012), Color(0.55, 0.22, 0.2))
+	for key in _face_parts.keys():
+		_face_parts[key + "_rest"] = (_face_parts[key] as Node3D).transform
 	_box(head, Vector3(0, 0.355, 0.01), Vector3(0.36, 0.08, 0.36), hair)                     # top
 	_box(head, Vector3(0, 0.22, 0.17), Vector3(0.35, 0.24, 0.05), hair)                      # back
 	_box(head, Vector3(0.17, 0.27, 0.03), Vector3(0.04, 0.14, 0.3), hair)                    # sides
@@ -97,7 +131,7 @@ func build_default(color_idx: int) -> void:
 
 
 ## A box that doesn't move by itself (part of a limb).
-func _box(parent: Node3D, at: Vector3, size: Vector3, col: Color) -> void:
+func _box(parent: Node3D, at: Vector3, size: Vector3, col: Color) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -107,6 +141,7 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, col: Color) -> void:
 	m.set_shader_parameter("tint", col)
 	mi.material_override = m
 	parent.add_child(mi)
+	return mi
 
 
 func _pivot(parent: Node3D, at: Vector3) -> Node3D:
@@ -136,6 +171,17 @@ func _clear() -> void:
 	_parts.clear()
 	_custom = null
 	_player = null
+	_shapes = []
+	_face_parts = {}
+	_skeleton = null
+	_hand_bone = -1
+	_rod = null
+	for n in [_line, _bobber, _glow]:
+		if n != null and is_instance_valid(n):
+			(n as Node).queue_free()
+	_line = null
+	_bobber = null
+	_glow = null
 
 
 ## Load a binary glTF. Returns "" on success or an error message.
@@ -194,8 +240,49 @@ func load_glb(bytes: PackedByteArray, limits: Dictionary) -> String:
 	var players := scene.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		_player = players[0] as AnimationPlayer
+	_find_face_shapes(scene)
+	_find_hand(scene)
 	set_anim(anim)
 	return ""
+
+
+## Shape keys for expressions, matched by name (see FACE_ALIASES).
+func _find_face_shapes(scene: Node) -> void:
+	_shapes = []
+	for n in scene.find_children("*", "MeshInstance3D", true, false):
+		var m := n as MeshInstance3D
+		if m.mesh == null or not (m.mesh is ArrayMesh):
+			continue
+		var am := m.mesh as ArrayMesh
+		var found := {}
+		for i in am.get_blend_shape_count():
+			var nm := String(am.get_blend_shape_name(i)).to_lower()
+			for key in FACE_KEYS:
+				if found.has(key):
+					continue
+				for alias in FACE_ALIASES[key]:
+					if nm.contains(alias):
+						found[key] = i
+						break
+		if not found.is_empty():
+			_shapes.append([m, found])
+
+
+## The right hand's bone, for holding the fishing rod.
+func _find_hand(scene: Node) -> void:
+	for n in scene.find_children("*", "Skeleton3D", true, false):
+		var sk := n as Skeleton3D
+		for i in sk.get_bone_count():
+			var nm := sk.get_bone_name(i).to_lower().replace("mixamorig:", "").replace(" ", "")
+			for alias in HAND_BONES:
+				if nm == alias or nm.ends_with(alias):
+					_skeleton = sk
+					_hand_bone = i
+					return
+
+
+func set_face(f: int) -> void:
+	face = clampi(f, 0, 3)
 
 
 func _xform_to_root(n: Node3D, root: Node3D) -> Transform3D:
@@ -332,6 +419,15 @@ func _target_pose() -> Dictionary:
 			p["ar_x"] = 0.55
 			p["el_l"] = 0.5
 			p["el_r"] = 0.5
+		Anim.FISH:
+			# holding the rod out in front with both hands, waiting
+			p["hip_y"] = 0.9 + sin(_t * 1.5) * 0.01
+			p["ar_x"] = 0.9 + sin(_t * 1.1) * 0.04
+			p["el_r"] = 0.5
+			p["al_x"] = 0.75
+			p["al_z"] = 0.25
+			p["el_l"] = 0.7
+			p["torso_x"] = 0.05
 		_:
 			p["hip_y"] = 0.9 + sin(_t * 1.5) * 0.01   # breathing
 	return p
@@ -339,6 +435,9 @@ func _target_pose() -> Dictionary:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_update_face(delta)
+	_update_fishing()
+	_update_sea_glow()
 	if _custom != null:
 		if _player == null:
 			# no animations in the model: lean it for swimming/flying and bob a little
@@ -378,3 +477,203 @@ func _process(delta: float) -> void:
 		(_parts["fore_r"] as Node3D).rotation = Vector3(_pose["el_r"], 0, 0)
 		(_parts["shin_l"] as Node3D).rotation = Vector3(_pose["kn_l"], 0, 0)
 		(_parts["shin_r"] as Node3D).rotation = Vector3(_pose["kn_r"], 0, 0)
+
+
+# ------------------------------------------------------------ faces
+
+func _update_face(delta: float) -> void:
+	# blink every few seconds, quickly
+	_blink_in -= delta
+	var blink := 0.0
+	if _blink_in < 0.0:
+		blink = 1.0
+		if _blink_in < -0.13:
+			_blink_in = randf_range(2.5, 6.0)
+	var want := {"happy": 1.0 if face == Face.HAPPY else 0.0, "angry": 1.0 if face == Face.ANGRY else 0.0,
+		"surprised": 1.0 if face == Face.SURPRISED else 0.0, "blink": blink}
+	var k := 1.0 - exp(-delta * (30.0 if blink > 0.0 else 12.0))
+	for key in FACE_KEYS:
+		_face_w[key] = lerpf(float(_face_w[key]), float(want[key]), k if key != "blink" else 1.0)
+	for entry in _shapes:
+		var m: MeshInstance3D = entry[0]
+		if not is_instance_valid(m):
+			continue
+		var idx: Dictionary = entry[1]
+		for key in idx:
+			m.set_blend_shape_value(int(idx[key]), float(_face_w[key]))
+	if not _face_parts.is_empty():
+		_islander_face()
+
+
+## The islander's face: eyes, brows and mouth are little boxes that squash,
+## tilt and stretch into expressions.
+func _islander_face() -> void:
+	var h := float(_face_w["happy"])
+	var a := float(_face_w["angry"])
+	var s := float(_face_w["surprised"])
+	var b := float(_face_w["blink"])
+	var eye_y := lerpf(1.0, 0.55, h) * lerpf(1.0, 1.5, s) * lerpf(1.0, 0.12, b)
+	for k in ["l", "r"]:
+		var side := -1.0 if k == "l" else 1.0
+		var eye := _face_parts["eye_" + k] as MeshInstance3D
+		var rest: Transform3D = _face_parts["eye_" + k + "_rest"]
+		eye.transform = Transform3D(Basis.from_scale(Vector3(1.0, eye_y, 1.0)), rest.origin)
+		var brow := _face_parts["brow_" + k] as MeshInstance3D
+		var brest: Transform3D = _face_parts["brow_" + k + "_rest"]
+		# angry: inner ends down (a frown); surprised: raised high
+		brow.transform = Transform3D(Basis(Vector3.BACK, side * 0.5 * a), brest.origin + Vector3(0, -0.015 * a + 0.03 * s + 0.008 * h, 0))
+	var mouth := _face_parts["mouth"] as MeshInstance3D
+	var mrest: Transform3D = _face_parts["mouth_rest"]
+	var mx := lerpf(1.0, 1.45, h) * lerpf(1.0, 0.7, a) * lerpf(1.0, 0.45, s)
+	var my := lerpf(1.0, 0.85, h) * lerpf(1.0, 2.8, s)
+	mouth.transform = Transform3D(Basis.from_scale(Vector3(mx, my, 1.0)), mrest.origin + Vector3(0, 0.01 * h - 0.012 * a - 0.008 * s, 0))
+
+
+# ------------------------------------------------------------ fishing
+
+## Where the right hand is, in scene space.
+func hand_position() -> Vector3:
+	if not _parts.is_empty() and _parts.has("fore_r"):
+		return (_parts["fore_r"] as Node3D).global_transform * Vector3(0, -0.27, -0.02)
+	if _skeleton != null and is_instance_valid(_skeleton) and _hand_bone >= 0:
+		return _skeleton.global_transform * _skeleton.get_bone_global_pose(_hand_bone).origin
+	return global_transform * Vector3(0.22, 1.0, -0.3)
+
+
+func rod_tip() -> Vector3:
+	var fwd := -global_transform.basis.z
+	fwd.y = 0
+	fwd = fwd.normalized()
+	return hand_position() + fwd * 1.15 + Vector3.UP * 1.05
+
+
+func _update_fishing() -> void:
+	var on := anim == Anim.FISH and is_inside_tree()
+	if not on:
+		if _rod:
+			_rod.visible = false
+			_line.visible = false
+			_bobber.visible = false
+		return
+	if _rod == null:
+		_make_rod()
+	var hand := hand_position()
+	var tip := rod_tip()
+	# the rod: a thin pole from the hand to the tip (kept upright, whatever the rig)
+	var dir := tip - hand
+	var rb := Basis()
+	rb.y = dir.normalized()
+	rb.x = rb.y.cross(Vector3.FORWARD if absf(rb.y.z) < 0.9 else Vector3.RIGHT).normalized()
+	rb.z = rb.x.cross(rb.y).normalized()
+	_rod.global_transform = Transform3D(Basis(rb.x, rb.y * dir.length(), rb.z), hand + dir * 0.5)
+	var bob: Vector3
+	if fish_target != null:
+		bob = fish_target
+	else:
+		var fwd := -global_transform.basis.z
+		fwd.y = 0
+		bob = global_position + fwd.normalized() * 7.0
+		bob.y = TerrainGen.SEA + 0.02
+	bob.y += sin(_t * 2.3) * 0.03
+	_bobber.global_position = bob
+	var im := _line.mesh as ImmediateMesh
+	im.clear_surfaces()
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	# a little sag in the line
+	for i in 9:
+		var f := i / 8.0
+		var p := tip.lerp(bob, f) - Vector3(0, sin(f * PI) * 0.4, 0)
+		im.surface_add_vertex(p)
+	im.surface_end()
+	_rod.visible = true
+	_line.visible = true
+	_bobber.visible = true
+
+
+func _make_rod() -> void:
+	_rod = MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.008
+	cm.bottom_radius = 0.018
+	cm.height = 1.0
+	cm.radial_segments = 5
+	cm.rings = 1
+	_rod.mesh = cm
+	var m := PS2Mat.plain.duplicate() as ShaderMaterial
+	m.set_shader_parameter("tint", Color(0.45, 0.3, 0.16))
+	_rod.material_override = m
+	_rod.top_level = true
+	add_child(_rod)
+	_line = MeshInstance3D.new()
+	_line.mesh = ImmediateMesh.new()
+	var lm := StandardMaterial3D.new()
+	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lm.albedo_color = Color(0.95, 0.95, 0.9)
+	_line.material_override = lm
+	_line.top_level = true
+	# the line and bobber hang off the player, not the body, so you still
+	# see them in first person (when your own body is hidden)
+	var holder: Node = get_parent() if get_parent() != null else self
+	holder.add_child(_line)
+	_bobber = MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.06
+	sm.height = 0.12
+	sm.radial_segments = 8
+	sm.rings = 4
+	_bobber.mesh = sm
+	var bm := PS2Mat.plain.duplicate() as ShaderMaterial
+	bm.set_shader_parameter("tint", Color(0.95, 0.2, 0.15))
+	_bobber.material_override = bm
+	_bobber.top_level = true
+	holder.add_child(_bobber)
+
+
+# ------------------------------------------------------------ night swimming
+
+## At night the sea glows blue-green where you swim (everyone sees it).
+func _update_sea_glow() -> void:
+	var in_water := anim == Anim.SWIM or anim == Anim.TREAD
+	var on := in_water and NightLife.night > 0.3 and is_inside_tree()
+	if not on:
+		if _glow:
+			_glow.emitting = false
+		return
+	if _glow == null:
+		_glow = CPUParticles3D.new()
+		_glow.top_level = true
+		_glow.local_coords = false
+		_glow.amount = 48
+		_glow.lifetime = 1.8
+		_glow.explosiveness = 0.0
+		_glow.randomness = 0.8
+		_glow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		_glow.emission_box_extents = Vector3(0.75, 0.02, 0.75)
+		_glow.direction = Vector3(0, 1, 0)
+		_glow.spread = 70.0
+		_glow.gravity = Vector3(0, -0.15, 0)
+		_glow.initial_velocity_min = 0.03
+		_glow.initial_velocity_max = 0.18
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
+		ramp.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+		_glow.color_ramp = ramp
+		var q := QuadMesh.new()
+		q.size = Vector2(0.05, 0.05)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.vertex_color_use_as_albedo = true
+		m.albedo_color = Color(0.35, 1.0, 0.9)
+		q.material = m
+		_glow.mesh = q
+		var holder: Node = get_parent() if get_parent() != null else self
+		holder.add_child(_glow)
+	# stays at the surface around you; brighter the darker it is
+	var at := global_position
+	_glow.global_position = Vector3(at.x, TerrainGen.SEA + 0.04, at.z)
+	var m2 := (_glow.mesh as QuadMesh).material as StandardMaterial3D
+	m2.albedo_color = Color(0.35, 1.0, 0.9, clampf((NightLife.night - 0.3) * 2.0, 0.0, 1.0))
+	_glow.emitting = true
