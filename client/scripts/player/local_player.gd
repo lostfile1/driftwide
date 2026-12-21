@@ -31,6 +31,9 @@ var _last_jump := -10.0
 var stamina := 1.0
 var in_uncharted := false
 var emote := -1
+var fishing := false             # set by the fishing controller; moving stops it
+var face_choice := 0             # an expression picked with 4 / 5 / 6
+var _face_left := 0.0            # ...for this many more seconds
 var anim: int = Avatar.Anim.IDLE
 
 var cam_yaw: Node3D
@@ -108,6 +111,21 @@ func handle_input(event: InputEvent) -> void:
 		emote = Avatar.Anim.DANCE
 	elif event.is_action_pressed("emote_sit"):
 		emote = Avatar.Anim.SIT
+	elif event.is_action_pressed("face_happy"):
+		_pick_face(Avatar.Face.HAPPY)
+	elif event.is_action_pressed("face_angry"):
+		_pick_face(Avatar.Face.ANGRY)
+	elif event.is_action_pressed("face_surprised"):
+		_pick_face(Avatar.Face.SURPRISED)
+
+
+## Pull a face for a few seconds (press the same key again to stop).
+func _pick_face(f: int) -> void:
+	if face_choice == f and _face_left > 0.0:
+		_face_left = 0.0
+	else:
+		face_choice = f
+		_face_left = 6.0
 
 
 ## Sounds of moving: footsteps that match the ground, landings, splashes
@@ -238,6 +256,7 @@ func _physics_process(delta: float) -> void:
 			avatar.rotation.y = seat.global_rotation.y
 			anim = Avatar.Anim.SIT
 			avatar.set_anim(anim)
+			_update_face(delta)
 			_send_state(delta)
 			return
 
@@ -308,6 +327,7 @@ func _physics_process(delta: float) -> void:
 	if dir.length() > 0.1:
 		avatar.rotation.y = lerp_angle(avatar.rotation.y, atan2(-dir.x, -dir.z), clampf(delta * 12.0, 0.0, 1.0))
 		emote = -1
+		fishing = false
 
 	# Swim at your own risk: Uncharted Waters drain stamina
 	if unc:
@@ -326,12 +346,29 @@ func _physics_process(delta: float) -> void:
 		anim = Avatar.Anim.JUMP
 	elif dir.length() > 0.1:
 		anim = Avatar.Anim.RUN if running else Avatar.Anim.WALK
+	elif fishing:
+		anim = Avatar.Anim.FISH
 	elif emote >= 0:
 		anim = emote
 	else:
 		anim = Avatar.Anim.IDLE
+	if not is_on_floor() or swimming or flying:
+		fishing = false
 	avatar.set_anim(anim)
+	_update_face(delta)
 	_send_state(delta)
+
+
+## Your expression: one you picked (4 / 5 / 6), or happy while waving or
+## dancing, else your normal face.
+func _update_face(delta: float) -> void:
+	_face_left = maxf(0.0, _face_left - delta)
+	var f: int = Avatar.Face.NORMAL
+	if _face_left > 0.0:
+		f = face_choice
+	elif anim == Avatar.Anim.WAVE or anim == Avatar.Anim.DANCE:
+		f = Avatar.Face.HAPPY
+	avatar.set_face(f)
 
 
 func _send_state(delta: float) -> void:
@@ -342,4 +379,4 @@ func _send_state(delta: float) -> void:
 		var here: Vector2i = cl[0]
 		var lp: Vector3 = cl[1]
 		net.send({"t": "state", "c": [here.x, here.y], "p": [snappedf(lp.x, 0.01), snappedf(lp.y, 0.01), snappedf(lp.z, 0.01)],
-			"yaw": snappedf(avatar.rotation.y, 0.01), "anim": int(anim)})
+			"yaw": snappedf(avatar.rotation.y, 0.01), "anim": int(anim), "face": avatar.face})

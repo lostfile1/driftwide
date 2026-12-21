@@ -476,6 +476,18 @@ func on_piece(msg: Dictionary) -> void:
 		chunks[c].add_piece(p, true)
 
 
+func on_frame(msg: Dictionary) -> void:
+	var cc: Array = msg["c"]
+	var c := Vector2i(int(cc[0]), int(cc[1]))
+	var id := int(msg["id"])
+	var photo := str(msg.get("photo", ""))
+	for p in pieces.get(c, []):
+		if int(p["id"]) == id:
+			p["tx"] = photo
+	if chunks.has(c):
+		chunks[c].set_frame_photo(id, photo)
+
+
 func on_pstate(msg: Dictionary) -> void:
 	var cc: Array = msg["c"]
 	var c := Vector2i(int(cc[0]), int(cc[1]))

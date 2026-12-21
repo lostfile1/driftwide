@@ -1,0 +1,9 @@
+# Normalise line endings in text; keep binary assets untouched
+* text=auto eol=lf
+*.bat text eol=crlf
+*.glb binary
+*.png binary
+*.jpg binary
+*.ogg binary
+*.wav binary
+*.mp3 binary

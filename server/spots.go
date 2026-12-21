@@ -244,5 +244,6 @@ func (h *Hub) onMapReq(p *Player, in *In) {
 			plots = append(plots, [3]int64{x, y, mine})
 		}
 	}
-	p.conn.Send(M{"t": "map", "c": [2]int64{cx, cy}, "r": r, "charted": base64.StdEncoding.EncodeToString(bits), "plots": plots})
+	p.conn.Send(M{"t": "map", "c": [2]int64{cx, cy}, "r": r, "charted": base64.StdEncoding.EncodeToString(bits), "plots": plots,
+		"changes": h.mapChanges(cx, cy, r)})
 }

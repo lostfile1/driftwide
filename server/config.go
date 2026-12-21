@@ -84,9 +84,11 @@ type Config struct {
 
 	// Plots: players can claim chunks so only they and friends they trust
 	// can build there. 0 = unlimited.
-	MaxClaimsPerPlayer int `json:"max_claims_per_player"`
-	MaxPiecesPerPlayer int `json:"max_pieces_per_player"`
-	MaxSpotsPerPlayer  int `json:"max_spots_per_player"`
+	MaxClaimsPerPlayer    int `json:"max_claims_per_player"`
+	MaxPiecesPerPlayer    int `json:"max_pieces_per_player"`
+	MaxSpotsPerPlayer     int `json:"max_spots_per_player"`
+	MaxLandmarksPerPlayer int `json:"max_landmarks_per_player"`
+	MaxPhotosPerPlayer    int `json:"max_photos_per_player"`
 
 	// Automatic backups of the data folder (0 = off). Backups live outside
 	// data_dir, so they don't count against the world's storage limit.
@@ -98,37 +100,39 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{
-		ServerName:         "Driftwide Server",
-		Listen:             ":7777",
-		LANDiscovery:       true,
-		WorldGen:           DefaultWorldGen(),
-		AllowPlotRadio:     true,
-		DataDir:            "data",
-		ChartedCacheMB:     64,
-		StatsLogSec:        600,
-		HistoryDays:        30,
-		MOTD:               "Welcome to Driftwide. The world ends only where the disk does.",
-		MaxStorageMB:       0,
-		MinFreeMB:          1024,
-		MaxRadiusChunks:    0,
-		Seed:               0,
-		Permissions:        DefaultPermissions(),
-		PermissionsFile:    "permissions.json",
-		PowBaseBits:        18,
-		PowMaxBits:         24,
-		AuthTimeoutSec:     90,
-		MaxPlayers:         64,
-		MaxConnsPerIP:      4,
-		InterestRadius:     8,
-		TLS:                true,
-		DayLengthMin:       40,
-		Critters:           true,
-		MaxClaimsPerPlayer: 64,
-		MaxPiecesPerPlayer: 20000,
-		MaxSpotsPerPlayer:  10,
-		BackupIntervalMin:  60,
-		BackupKeep:         6,
-		BackupDir:          "backups",
+		ServerName:            "Driftwide Server",
+		Listen:                ":7777",
+		LANDiscovery:          true,
+		WorldGen:              DefaultWorldGen(),
+		AllowPlotRadio:        true,
+		DataDir:               "data",
+		ChartedCacheMB:        64,
+		StatsLogSec:           600,
+		HistoryDays:           30,
+		MOTD:                  "Welcome to Driftwide. The world ends only where the disk does.",
+		MaxStorageMB:          0,
+		MinFreeMB:             1024,
+		MaxRadiusChunks:       0,
+		Seed:                  0,
+		Permissions:           DefaultPermissions(),
+		PermissionsFile:       "permissions.json",
+		PowBaseBits:           18,
+		PowMaxBits:            24,
+		AuthTimeoutSec:        90,
+		MaxPlayers:            64,
+		MaxConnsPerIP:         4,
+		InterestRadius:        8,
+		TLS:                   true,
+		DayLengthMin:          40,
+		Critters:              true,
+		MaxClaimsPerPlayer:    64,
+		MaxPiecesPerPlayer:    20000,
+		MaxSpotsPerPlayer:     10,
+		MaxLandmarksPerPlayer: 3,
+		MaxPhotosPerPlayer:    30,
+		BackupIntervalMin:     60,
+		BackupKeep:            6,
+		BackupDir:             "backups",
 		Limits: Limits{
 			AvatarMaxKB:       2048,
 			AvatarMaxTris:     12000,
@@ -141,7 +145,7 @@ func DefaultConfig() Config {
 			ViewRadius:        5,
 			SayRadius:         48,
 			MaxSpeed:          28,
-			PieceTypes:        50,
+			PieceTypes:        51,
 			Colors:            16,
 			RotSteps:          24,
 			TextPieces:        []int{45, 46},

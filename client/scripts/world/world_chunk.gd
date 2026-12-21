@@ -377,6 +377,17 @@ func repaint_piece(id: int, col: int) -> void:
 	node.set_meta("col", col)
 
 
+## A Photo Frame got a new picture.
+func set_frame_photo(id: int, photo: String) -> void:
+	if not piece_nodes.has(id):
+		return
+	var node: Node3D = piece_nodes[id]
+	node.set_meta("text", photo)
+	var pic := node.get_node_or_null("Picture") as MeshInstance3D
+	if pic and Photos.inst:
+		Photos.inst.show_on(pic, photo)
+
+
 ## An interactive piece changed state (door opened, lamp switched off...).
 func set_piece_state(id: int, s: int) -> void:
 	if not piece_nodes.has(id):

@@ -29,6 +29,8 @@
     "max_plots": 64,
     "max_pieces": 20000,
     "max_spots": 10,
+    "max_landmarks": 3,
+    "max_photos": 30,
     "chat_radius": 48
   },
   "building": {

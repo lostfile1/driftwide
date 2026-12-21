@@ -2,11 +2,13 @@ class_name PhotoMode
 extends Node
 ## Photo mode (F2): the HUD disappears and a free camera takes over.
 ## WASD / Space / Ctrl fly, Shift faster, mouse look, wheel zooms (field of
-## view), Q/E tilt, left click or F12 saves a postcard, Esc or F2 leaves.
-## F12 also takes a normal screenshot any time.
+## view), Q/E tilt, left click or F12 saves a picture, Esc or F2 leaves.
+## After a picture, P turns it into a postcard (or keeps it for a Photo
+## Frame). F12 also takes a normal screenshot any time.
 
 signal exited
 signal saved(path: String)
+signal postcard(img: Image)     # P after a picture: send it or keep it
 
 const DIR := "user://screenshots"
 
@@ -21,6 +23,7 @@ var _avatar_was_visible := true
 var _hint: Label
 var _hint_layer: CanvasLayer
 var _hint_t := 0.0
+var last_image: Image           # the latest picture, for P
 
 
 func _ready() -> void:
@@ -83,6 +86,11 @@ func handle_input(event: InputEvent) -> void:
 		var sens := player.mouse_sens
 		_yaw -= mm.relative.x * sens
 		_pitch = clampf(_pitch - mm.relative.y * sens * (-1.0 if player.invert_y else 1.0), -1.55, 1.55)
+	elif event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).physical_keycode == KEY_P:
+		if last_image != null:
+			postcard.emit(last_image)
+		else:
+			_say("Take a picture first (click or F12), then press P to send it as a postcard.")
 	elif event is InputEventMouseButton and event.pressed:
 		var mb := event as InputEventMouseButton
 		match mb.button_index:
@@ -123,6 +131,7 @@ func snapshot() -> void:
 	var img := get_viewport().get_texture().get_image()
 	var path := "%s/driftwide_%s.png" % [DIR, Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")]
 	img.save_png(path)
+	last_image = img
 	_hint.visible = hint_on
-	_say("Saved " + ProjectSettings.globalize_path(path))
+	_say("Saved " + ProjectSettings.globalize_path(path) + "   ·   P: send it as a postcard, or keep it for a Photo Frame")
 	saved.emit(path)

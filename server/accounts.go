@@ -9,23 +9,26 @@ import (
 )
 
 type Account struct {
-	Name     string           `json:"name"`
-	Created  int64            `json:"created"`
-	LastSeen int64            `json:"last_seen"`
-	HasLast  bool             `json:"has_last"`
-	LastC    [2]int64         `json:"last_c"`
-	LastP    [3]float64       `json:"last_p"`
-	HasHome  bool             `json:"has_home"`
-	HomeC    [2]int64         `json:"home_c"`
-	HomeP    [3]float64       `json:"home_p"`
-	Avatar   string           `json:"avatar"`
-	Found    []string         `json:"found"`
-	Banned   bool             `json:"banned"`
-	Trusted  []string         `json:"trusted"`        // fingerprints allowed to build on this player's plots
-	Pieces   int              `json:"pieces"`         // pieces this player has placed (for the per-player cap)
-	Role     string           `json:"role,omitempty"` // empty = the server's default role
-	Muted    bool             `json:"muted,omitempty"`
-	Seen     map[string]int64 `json:"seen,omitempty"` // collection journal: species -> when first spotted
+	Name      string           `json:"name"`
+	Created   int64            `json:"created"`
+	LastSeen  int64            `json:"last_seen"`
+	HasLast   bool             `json:"has_last"`
+	LastC     [2]int64         `json:"last_c"`
+	LastP     [3]float64       `json:"last_p"`
+	HasHome   bool             `json:"has_home"`
+	HomeC     [2]int64         `json:"home_c"`
+	HomeP     [3]float64       `json:"home_p"`
+	Avatar    string           `json:"avatar"`
+	Found     []string         `json:"found"`
+	Banned    bool             `json:"banned"`
+	Trusted   []string         `json:"trusted"`        // fingerprints allowed to build on this player's plots
+	Pieces    int              `json:"pieces"`         // pieces this player has placed (for the per-player cap)
+	Role      string           `json:"role,omitempty"` // empty = the server's default role
+	Muted     bool             `json:"muted,omitempty"`
+	Seen      map[string]int64 `json:"seen,omitempty"`       // collection journal: species -> when first spotted
+	FoundMade map[string]int64 `json:"found_made,omitempty"` // player-made landmarks found: "u<id>" -> when
+	Postcards []Postcard       `json:"postcards,omitempty"`  // received, newest last
+	Caught    map[string]int   `json:"caught,omitempty"`     // fishing: species -> how many
 }
 
 type Claim struct {

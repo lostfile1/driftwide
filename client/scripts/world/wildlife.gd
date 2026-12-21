@@ -214,6 +214,14 @@ func _populate(c: Vector2i, ch: WorldChunk) -> Array:
 	return out
 
 
+## A critter to show on its own (the fish you just caught).
+func make_display(sp: Dictionary) -> Node3D:
+	var n := _make_node(sp)
+	for l in n.find_children("*", "OmniLight3D", true, false):
+		l.queue_free()
+	return n
+
+
 func _make_node(sp: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	root.set_meta("sp", sp["id"])

@@ -1,0 +1,77 @@
+# Tests the server on every push and pull request. When you push a version
+# tag like v0.1.0 (publishing a release on GitHub creates one), it also
+# builds the server for Windows, macOS and Linux and attaches the programs
+# to that release.
+name: Server
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Vet
+        run: go vet ./...
+      - name: Tests
+        run: go test -race -count=1 ./...
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Client and server build the same world
+        working-directory: .
+        run: python3 tools/check_hash.py server
+      - name: Game and server agree on species and interactive pieces
+        working-directory: .
+        run: python3 tools/check_species.py
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+      - name: Build for every platform
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            name=driftwide-server
+            [ "$os" = windows ] && name=driftwide-server.exe
+            out=dist/driftwide-server-$os-$arch
+            mkdir -p "$out"
+            (cd server && CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o "../$out/$name" .)
+            cp server/server.example.json server/permissions.example.json README.md "$out/"
+            if [ "$os" = windows ]; then
+              (cd dist && zip -qr "driftwide-server-$os-$arch.zip" "driftwide-server-$os-$arch")
+            else
+              tar -C dist -czf "dist/driftwide-server-$os-$arch.tar.gz" "driftwide-server-$os-$arch"
+            fi
+          done
+          ls -la dist
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/*.tar.gz

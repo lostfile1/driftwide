@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"crypto"
 	"crypto/ecdsa"
@@ -122,6 +123,9 @@ func (c *tc) want(desc string, f func(M) bool) M {
 func (c *tc) wantChat(sub string) {
 	c.want("chat containing "+sub, func(m M) bool {
 		s, _ := m["text"].(string)
+		if m["t"] == "chat" && os.Getenv("DW_DEBUG_CHAT") != "" {
+			println("CHAT:", s)
+		}
 		return m["t"] == "chat" && strings.Contains(s, sub)
 	})
 }
@@ -1721,4 +1725,302 @@ func TestCrittersCanBeTurnedOff(t *testing.T) {
 	kid.wantChat("let the critters back out")
 	kid.send(M{"t": "spot", "text": "hibiscus", "c": []int{0, 0}, "p": []float64{17, 1, 16}})
 	kid.want("spotted", func(m M) bool { return m["t"] == "spotted" })
+}
+
+func TestMapShowsChanges(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := dial(t, h, "Kai")
+	h.mu.Lock()
+	h.players[a.id].mapBucket = NewBucket(100, 100)
+	h.players[a.id].buildBucket = NewBucket(100, 100)
+	h.mu.Unlock()
+	a.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 5, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(100 * time.Millisecond)
+	a.send(M{"t": "chunks", "c": [][]int{{0, 0}}})
+	time.Sleep(100 * time.Millisecond)
+	askMap := func() []any {
+		a.send(M{"t": "map_req", "c": []int{0, 0}, "i": 16})
+		m := a.want("map", func(m M) bool { return m["t"] == "map" })
+		ch, _ := m["changes"].([]any)
+		return ch
+	}
+	if ch := askMap(); len(ch) != 0 {
+		t.Fatalf("an untouched world has changes: %v", ch)
+	}
+	// a red piece at (13, 5, 17): cell (3, 4); then dig a hole nearby
+	a.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{13, 5, 17}, "k": 0, "r": 0, "col": 4, "n": 1})
+	placed := a.want("placed", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(1) })
+	id := placed["piece"].(map[string]any)["id"].(float64)
+	a.send(M{"t": "terrain", "v": [][]int64{{4, 4, -300, 4}}})
+	time.Sleep(150 * time.Millisecond)
+	ch := askMap()
+	if len(ch) != 1 {
+		t.Fatalf("changes: %v", ch)
+	}
+	e := ch[0].([]any)
+	if e[0] != float64(0) || e[1] != float64(0) {
+		t.Fatalf("wrong chunk: %v", e)
+	}
+	built, _ := base64.StdEncoding.DecodeString(e[2].(string))
+	hts, _ := base64.StdEncoding.DecodeString(e[3].(string))
+	pnt, _ := base64.StdEncoding.DecodeString(e[4].(string))
+	if len(built) != 64 || built[4*8+3] != 5 {
+		t.Fatalf("built: %v", built)
+	}
+	// vertex (4, 4) is ground point (2, 2): -300 cm = -12 quarter metres, path paint 4
+	if len(hts) != 81 || int8(hts[2*9+2]) != -12 || pnt[2*9+2] != 4 {
+		t.Fatalf("height %v paint %v", hts, pnt)
+	}
+	// saved to disk and dropped from memory: still on the map
+	h.mu.Lock()
+	h.store.Flush()
+	h.store.cache = map[int64]*ChunkData{}
+	h.store.sums = map[int64]*mapSum{}
+	h.mu.Unlock()
+	if ch := askMap(); len(ch) != 1 {
+		t.Fatalf("changes after reload: %v", ch)
+	}
+	// take the piece away: the map forgets it straight away
+	a.send(M{"t": "unbuild", "c": []int{0, 0}, "id": id})
+	time.Sleep(100 * time.Millisecond)
+	ch = askMap()
+	e = ch[0].([]any)
+	if e[2] != "" {
+		t.Fatalf("removed piece still on the map: %v", e)
+	}
+}
+
+func TestPlayerLandmarks(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maker := dial(t, h, "Maker")
+	visitor := dial(t, h, "Visitor")
+	h.mu.Lock()
+	for _, id := range []int{maker.id, visitor.id} {
+		h.players[id].chatBucket = NewBucket(100, 100)
+		h.players[id].travelBucket = NewBucket(100, 100)
+	}
+	h.mu.Unlock()
+	state := func(c *tc, cx int, x, z float64) {
+		c.send(M{"t": "state", "c": []int{cx, 0}, "p": []float64{x, 2, z}, "yaw": 0, "anim": 0})
+		time.Sleep(60 * time.Millisecond)
+	}
+	state(maker, 0, 16, 16)
+	maker.send(M{"t": "chunks", "c": [][]int{{0, 0}}}) // chart the land first
+	time.Sleep(100 * time.Millisecond)
+	// not on your own plot: refused
+	maker.send(M{"t": "chat", "text": "/landmark make Old Lighthouse"})
+	maker.wantChat("on your own plot")
+	maker.send(M{"t": "chat", "text": "/claim"})
+	maker.wantChat("Claimed")
+	maker.send(M{"t": "chat", "text": "/landmark make Old Lighthouse"})
+	maker.wantChat("You made a hidden landmark: Old Lighthouse")
+	// the same name again, or right next to it: refused
+	maker.send(M{"t": "chat", "text": "/landmark make old lighthouse"})
+	maker.wantChat("already a landmark with that name")
+	state(maker, 0, 20, 16)
+	maker.send(M{"t": "chat", "text": "/landmark make Second"})
+	maker.wantChat("already a landmark right around here")
+
+	// the visitor, far off, knows nothing: no name works for them
+	state(visitor, 0, 2, 2)
+	visitor.send(M{"t": "chat", "text": "/landmark go Old Lighthouse"})
+	visitor.wantChat("no landmark called Old Lighthouse in your journal")
+	visitor.send(M{"t": "chat", "text": "/landmark go Old"})
+	visitor.wantChat("no landmark called Old in your journal")
+	// walking up to it finds it
+	state(visitor, 0, 8, 8)
+	state(visitor, 0, 13, 15)
+	m := visitor.want("found", func(m M) bool { return m["t"] == "journal_add" })
+	e := m["entry"].(map[string]any)
+	if e["name"] != "Old Lighthouse" || e["type"] != "made" || !strings.HasPrefix(e["made_by"].(string), "Maker#") {
+		t.Fatalf("journal entry: %v", e)
+	}
+	// only once
+	state(visitor, 0, 14, 15)
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	if n := len(h.rec.Accounts[h.players[visitor.id].fp].FoundMade); n != 1 {
+		h.mu.Unlock()
+		t.Fatalf("found %d", n)
+	}
+	h.mu.Unlock()
+	// now it can be travelled to, by a short name too
+	state(visitor, 0, 2, 2)
+	visitor.send(M{"t": "chat", "text": "/landmark go old"})
+	visitor.wantChat("Welcome to Old Lighthouse, made by Maker#")
+	// and it's in the journal on the next login
+	h.mu.Lock()
+	acct := h.rec.Accounts[h.players[visitor.id].fp]
+	entries := h.foundLandmarks(acct)
+	h.mu.Unlock()
+	if len(entries) != 1 || entries[0]["name"] != "Old Lighthouse" {
+		t.Fatalf("login journal: %v", entries)
+	}
+	// the visitor can't remove it; the maker can
+	visitor.send(M{"t": "chat", "text": "/landmark remove Old Lighthouse"})
+	visitor.wantChat("no landmark called that")
+	maker.send(M{"t": "chat", "text": "/landmark remove Old Lighthouse"})
+	maker.wantChat("Removed the landmark Old Lighthouse")
+	h.mu.Lock()
+	entries = h.foundLandmarks(acct)
+	h.mu.Unlock()
+	if len(entries) != 0 {
+		t.Fatal("a removed landmark is still in journals")
+	}
+	// saved to disk
+	h.mu.Lock()
+	n := len(loadLandmarks(cfg.DataDir).List)
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("landmarks.json has %d", n)
+	}
+	// the limit: three each
+	for k, x := range []float64{2, 16, 30} {
+		state(maker, 0, x, 28)
+		maker.send(M{"t": "chat", "text": fmt.Sprintf("/landmark make Spot %d", k)})
+		maker.wantChat("You made a hidden landmark")
+	}
+	state(maker, 0, 16, 4)
+	maker.send(M{"t": "chat", "text": "/landmark make One Too Many"})
+	maker.wantChat("this server's limit")
+}
+
+func TestFacesPostcardsFramesFishing(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.MaxPhotosPerPlayer = 2
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kai := dial(t, h, "Kai")
+	mo := dial(t, h, "Mo")
+	h.mu.Lock()
+	for _, id := range []int{kai.id, mo.id} {
+		h.players[id].chatBucket = NewBucket(100, 100)
+		h.players[id].photoBucket = NewBucket(100, 100)
+		h.players[id].useBucket = NewBucket(100, 100)
+		h.players[id].fishBucket = NewBucket(100, 100)
+	}
+	h.mu.Unlock()
+
+	// faces travel with the movement state
+	kai.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 2, 16}, "yaw": 0, "anim": 5, "face": 1})
+	mo.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{18, 2, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(100 * time.Millisecond)
+	h.mu.Lock()
+	face := h.players[kai.id].face
+	h.mu.Unlock()
+	if face != 1 {
+		t.Fatalf("face %d", face)
+	}
+
+	// photos: upload two; a third is refused (album of 2); junk is refused
+	jpeg := append(append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, bytes.Repeat([]byte{7}, 200)...), 0xFF, 0xD9)
+	up := func(c *tc, data []byte, n int) {
+		c.send(M{"t": "photo_up", "img": base64.StdEncoding.EncodeToString(data), "n": n})
+	}
+	up(kai, []byte("not a picture at all, clearly not a jpeg, no no no no no no no no no no no no no"), 1)
+	kai.wantChat("must be a small JPEG")
+	up(kai, jpeg, 2)
+	ok1 := kai.want("photo ok", func(m M) bool { return m["t"] == "photo_ok" && m["n"] == float64(2) })
+	id1 := ok1["photo"].(string)
+	up(kai, jpeg, 3)
+	kai.want("photo ok 2", func(m M) bool { return m["t"] == "photo_ok" && m["n"] == float64(3) })
+	up(kai, jpeg, 4)
+	kai.wantChat("album is full")
+
+	// a postcard: to Mo (online), and to someone who doesn't exist
+	kai.send(M{"t": "postcard", "photo": id1, "to": "Nobody", "note": "hi"})
+	kai.wantChat("no player called Nobody")
+	kai.send(M{"t": "postcard", "photo": id1, "to": "Mo", "note": "Greetings from the lagoon!"})
+	kai.wantChat("Postcard sent to Mo#")
+	pc := mo.want("postcard", func(m M) bool { return m["t"] == "postcard" })
+	card := pc["card"].(map[string]any)
+	if card["photo"] != id1 || card["note"] != "Greetings from the lagoon!" || !strings.HasPrefix(card["from"].(string), "Kai#") {
+		t.Fatalf("card: %v", card)
+	}
+	// Mo can't send Kai's photo
+	mo.send(M{"t": "postcard", "photo": id1, "to": "Kai", "note": "x"})
+	mo.wantChat("isn't in your album")
+	// anyone can fetch a photo by id
+	mo.send(M{"t": "photo_get", "photo": id1})
+	got := mo.want("photo", func(m M) bool { return m["t"] == "photo" })
+	if raw, _ := base64.StdEncoding.DecodeString(got["img"].(string)); !bytes.Equal(raw, jpeg) {
+		t.Fatal("photo came back different")
+	}
+	// kept for next time
+	h.mu.Lock()
+	n := len(h.postcardList(h.rec.Accounts[h.players[mo.id].fp]))
+	h.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("Mo has %d postcards", n)
+	}
+
+	// a Photo Frame on Kai's plot shows Kai's photo
+	kai.send(M{"t": "chunks", "c": [][]int{{0, 0}}})
+	time.Sleep(100 * time.Millisecond)
+	kai.send(M{"t": "chat", "text": "/claim"})
+	kai.wantChat("Claimed")
+	kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{15, 2, 15}, "k": frameKind, "r": 0, "col": 0, "n": 9})
+	pl := kai.want("frame placed", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(9) })
+	fid := pl["piece"].(map[string]any)["id"].(float64)
+	mo.send(M{"t": "frame", "c": []int{0, 0}, "id": fid, "photo": id1})
+	mo.wantChat("can't change things on this plot")
+	kai.send(M{"t": "frame", "c": []int{0, 0}, "id": fid, "photo": id1})
+	fr := mo.want("frame", func(m M) bool { return m["t"] == "frame" })
+	if fr["photo"] != id1 {
+		t.Fatalf("frame: %v", fr)
+	}
+	h.mu.Lock()
+	if pc := h.store.Find(0, 0, int64(fid)); pc.T != id1 {
+		t.Fatal("frame photo not kept")
+	}
+	h.mu.Unlock()
+
+	// deleting photos: the album shrinks
+	kai.send(M{"t": "chat", "text": "/photos delete 1"})
+	kai.wantChat("Deleted 1 photos")
+	h.mu.Lock()
+	left := len(h.albumOf(h.players[kai.id].fp))
+	h.mu.Unlock()
+	if left != 1 {
+		t.Fatalf("album has %d", left)
+	}
+
+	// fishing: a real fish near you counts and joins the journal; others don't
+	mo.send(M{"t": "catch", "text": "hibiscus", "c": []int{0, 0}, "p": []float64{20, 0, 20}})
+	mo.send(M{"t": "catch", "text": "clownfish", "c": []int{2, 0}, "p": []float64{20, 0, 20}})  // bobber too far
+	mo.send(M{"t": "catch", "text": "coelacanth", "c": []int{0, 0}, "p": []float64{20, 0, 20}}) // lives far out
+	mo.send(M{"t": "catch", "text": "clownfish", "c": []int{0, 0}, "p": []float64{26, -0.5, 22}})
+	c1 := mo.want("caught", func(m M) bool { return m["t"] == "caught" })
+	if c1["sp"] != "clownfish" || c1["new"] != true || c1["count"] != float64(1) {
+		t.Fatalf("caught: %v", c1)
+	}
+	mo.send(M{"t": "catch", "text": "clownfish", "c": []int{0, 0}, "p": []float64{26, -0.5, 22}})
+	c2 := mo.want("caught again", func(m M) bool { return m["t"] == "caught" })
+	if c2["new"] != false || c2["count"] != float64(2) {
+		t.Fatalf("caught again: %v", c2)
+	}
 }

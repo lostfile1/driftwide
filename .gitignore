@@ -1,0 +1,26 @@
+# --- Server: your world, keys and real settings never go in the repo ---
+server/data/
+server/backups/
+server/server.json
+server/permissions.json
+server/*.old
+server/*.tmp
+# built server programs
+server/driftwide-server
+server/driftwide-server.exe
+server/dwbot
+server/dwbot.exe
+dist/
+
+# --- Godot ---
+client/.godot/
+client/export_presets.cfg
+client/builds/
+*.translation
+
+# --- Editors and systems ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

@@ -94,6 +94,8 @@ const helpText = `Commands:
   /plot welcome [all] <message>  greet visitors to your plot (empty removes it)
   /plot set  name, who can build or reshape, time of day, radio station
   /spot add <name>  share where you stand   /spot go <name>  travel there   /spot list   /spot remove <name>
+  /landmark make <name>  hide a landmark on your plot for others to find   /landmark go <name>   /landmark list
+  /photos  your album (photo mode, F2, takes them; send postcards from there)   /photos delete <n>
   /bp save|load|list|delete <name>  blueprints (saved on your computer)
   /invite  get an invite code for friends (also in the Esc menu)
   /time  what time it is   /weather  what the weather's doing
@@ -280,6 +282,10 @@ func (h *Hub) onChat(p *Player, raw string) {
 		p.tpFrom = 0
 		h.teleport(r, p.chunk, p.pos)
 		r.notice("You travelled to " + p.name + ".")
+	case "/photos", "/album":
+		h.photosCmd(p, strings.Fields(rest))
+	case "/landmark", "/landmarks", "/lm":
+		h.landmarkCmd(p, rest)
 	case "/spot", "/spots":
 		if f := strings.ToLower(arg(1)); (f == "add" || f == "set" || f == "create") && p.deny("spot", "share Spots") {
 			return

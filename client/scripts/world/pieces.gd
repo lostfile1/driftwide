@@ -1,5 +1,5 @@
 class_name Pieces
-## The building catalog: 50 pieces in 7 categories. Each piece is described
+## The building catalog: 51 pieces in 7 categories. Each piece is described
 ## as a few simple shapes and built into a low-poly, vertex-coloured mesh.
 ## Origin = bottom centre. Walls run along X and are 0.2 m thick in Z.
 ##
@@ -171,6 +171,11 @@ static var CATALOG := [
 		["box", Vector3(-0.42, 1.12, -0.33), Vector3(0.42, 1.18, -0.3), FLAME * 0.9],
 		["box", Vector3(-0.3, 0.12, -0.32), Vector3(0.3, 0.46, -0.3), Color(0.15, 0.12, 0.1)]]},
 	{"name": "Campfire", "cat": 2, "size": Vector3(1.2, 1.0, 1.2), "use": "fire", "light": [Vector3(0, 0.7, 0), WARM, 10.0], "parts": [["campfire"]]},
+	# A Photo Frame shows one of your photos (press F on it to choose)
+	{"name": "Photo Frame", "cat": 6, "size": Vector3(1.0, 0.8, 0.06), "frame": true, "parts": [
+		["box", Vector3(-0.5, 0, -0.03), Vector3(0.5, 0.07, 0.03), 1.0], ["box", Vector3(-0.5, 0.73, -0.03), Vector3(0.5, 0.8, 0.03), 1.0],
+		["box", Vector3(-0.5, 0.07, -0.03), Vector3(-0.43, 0.73, 0.03), 1.0], ["box", Vector3(0.43, 0.07, -0.03), Vector3(0.5, 0.73, 0.03), 1.0],
+		["box", Vector3(-0.43, 0.07, -0.025), Vector3(0.43, 0.73, 0.0), Color(0.2, 0.18, 0.16)]]},
 ]
 
 static var _cache := {}
@@ -380,6 +385,17 @@ static func make_node(kind: int, color_idx: int, rot: int, text: String = "", s:
 		body.add_to_group("piece_light")
 	if str(d.get("use", "")) in ["fire", "jukebox"]:
 		body.add_to_group("piece_sound")
+	if bool(d.get("frame", false)):
+		# the picture: filled in from the photo id (the piece's text) when it arrives
+		var pic := MeshInstance3D.new()
+		pic.name = "Picture"
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.84, 0.64)
+		pic.mesh = qm
+		pic.position = Vector3(0, 0.4, 0.004)
+		body.add_child(pic)
+		if Photos.inst:
+			Photos.inst.show_on(pic, text)
 	if str(d.get("use", "")) == "door":
 		body.set_meta("door", float(s))
 		if s == 1:
