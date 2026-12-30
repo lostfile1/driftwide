@@ -7,7 +7,7 @@ const AVATAR_CACHE := "user://avatars"
 const DEFAULT_OPTIONS := {"mouse_sens": 0.004, "invert_y": false, "fov": 70.0, "render_height": 240,
 	"wobble": 2, "dither": true, "volume": 80.0, "ambience": 100.0, "minimap": 1,
 	"radio_mode": 1, "radio_volume": 70.0, "sfx_volume": 80.0,
-	"view_distance": 2, "plant_detail": 0}
+	"view_distance": 2, "plant_detail": 0, "voice_volume": 80.0}
 
 var identity := Identity.new()
 var net: NetClient
@@ -42,6 +42,12 @@ var _photo_n := 0                  # upload numbers, to match photo_ok replies
 var _photo_pending := {}           # upload number -> {"to", "note"} ("" to: just keep it)
 var fishing: Fishing
 var night_life: NightLife
+var ziplines: Ziplines
+var instruments: Instruments
+var voice: VoiceChat
+var _voice_on := false            # the server has voice chat switched on
+var _came_from := ""              # the server you left through a portal, for /back
+var _portal_to := ""              # where a portal trip is heading
 var wildlife: Wildlife
 var seen: Array = []         # collection journal: species ids you've noted down
 var critters_on := true      # the server's "critters" setting
@@ -121,6 +127,8 @@ func _ready() -> void:
 		elif s.begins_with("/bp") and builder:
 			# blueprints live on this computer, so they're handled locally
 			builder.blueprint_command(s.substr(3).strip_edges().split(" ", false))
+		elif s == "/back":
+			_go_back()
 		else:
 			net.send({"t": "chat", "text": t})
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED)
@@ -169,6 +177,11 @@ func _ready() -> void:
 	ui.postcards.send.connect(func(to: String, note: String) -> void: _upload_photo(to, note))
 	ui.postcards.keep.connect(func() -> void: _upload_photo("", ""))
 	ui.postcards.frame_pick.connect(_on_frame_pick)
+	ui.visitors.book_sign.connect(func(c: Array, id: int, text: String) -> void:
+		net.send({"t": "gb_sign", "c": c, "id": id, "text": text}))
+	ui.visitors.book_clear.connect(func(c: Array, id: int) -> void:
+		net.send({"t": "gb_clear", "c": c, "id": id}))
+	ui.visitors.travel.connect(_portal_travel)
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -240,7 +253,7 @@ func _setup_input() -> void:
 		"camera_toggle": [KEY_V], "command": [KEY_SLASH],
 		"grid_cycle": [KEY_N], "build_raise": [KEY_PAGEUP], "build_lower": [KEY_PAGEDOWN], "undo": [KEY_Z],
 		"tool_paint": [KEY_P], "tool_select": [KEY_K], "tool_paste": [KEY_L], "catalog": [KEY_G],
-		"terrain_toggle": [KEY_H], "clear_brush": [KEY_X], "map": [KEY_M], "plot_panel": [KEY_O], "perf_overlay": [KEY_F3], "coords": [KEY_F4], "photo": [KEY_F2], "screenshot": [KEY_F12],
+		"terrain_toggle": [KEY_H], "clear_brush": [KEY_X], "map": [KEY_M], "plot_panel": [KEY_O], "perf_overlay": [KEY_F3], "coords": [KEY_F4], "talk": [KEY_Y], "photo": [KEY_F2], "screenshot": [KEY_F12],
 	}
 	for action in keys:
 		if not InputMap.has_action(action):
@@ -305,6 +318,13 @@ func _setup_render() -> void:
 	world = World.new()
 	world.name = "World"
 	viewport.add_child(world)
+	ziplines = Ziplines.new()
+	ziplines.world = world
+	world.add_child(ziplines)
+	voice = VoiceChat.new()
+	voice.ui = ui
+	voice.players_ref = func() -> Dictionary: return remotes
+	add_child(voice)
 	spot_markers = SpotMarkers.new()
 	spot_markers.world = world
 	world.add_child(spot_markers)
@@ -348,6 +368,8 @@ func _apply_options(o: Dictionary) -> void:
 	ui.show_coords(bool(o.get("coords", false)))
 	if radio:
 		radio.volume = float(o.get("radio_volume", 70.0)) / 100.0
+	if voice:
+		voice.volume = float(o.get("voice_volume", 80.0)) / 100.0
 	if sfx:
 		sfx.volume = float(o.get("sfx_volume", 80.0)) / 100.0
 	if world and world.gen:
@@ -484,6 +506,17 @@ func _on_welcome(msg: Dictionary) -> void:
 	ui.postcards.album = album
 	ui.postcards.cards = msg.get("postcards", [])
 	ui.postcards.fill_inbox()
+	Garden.sync(float(msg.get("now", 0)))
+	Garden.grow_secs = float(msg.get("grow_secs", 86400))
+	if int(limits.get("piece_types", Pieces.count())) < Pieces.count():
+		ui.add_chat("sys", "", "This server runs an older version of Driftwide than your game, so the newest pieces and features may not work here.")
+	var evs = msg.get("events", [])
+	ui.set_events(evs if evs is Array else [])
+	_voice_on = bool(msg.get("voice", false))
+	_set_pet.call_deferred(my_id, str(msg.get("pet", "")))
+	if _portal_to != "":
+		ui.add_chat("sys", "", "You stepped through a portal from %s. Type /back to return." % _came_from)
+		_portal_to = ""
 	world.clear_all()
 	world.origin = Vector2i.ZERO
 	world.setup(int(msg["seed"]), net, int(limits.get("view_radius", 5)))
@@ -553,6 +586,19 @@ func _on_welcome(msg: Dictionary) -> void:
 	interact.ui = ui
 	interact.sky = sky
 	interact.my_id = my_id
+	interact.ziplines = ziplines
+	if instruments:
+		instruments.queue_free()
+	instruments = Instruments.new()
+	instruments.world = world
+	instruments.player = player
+	instruments.net = net
+	instruments.ui = ui
+	instruments.players_ref = func() -> Dictionary: return remotes
+	add_child(instruments)
+	interact.instruments = instruments
+	voice.net = net
+	voice.player = player
 	if wildlife:
 		wildlife.clear()
 		wildlife.queue_free()
@@ -614,8 +660,42 @@ func _on_welcome(msg: Dictionary) -> void:
 		_want_avatar(str(msg["avatar"]), my_id)
 
 
+## Step through a portal: leave this server and join the one it points at,
+## with the same key, name and avatar.
+func _portal_travel(address: String) -> void:
+	if _last_join.size() != 4 or address.strip_edges() == "":
+		return
+	var from := net.address
+	var nick := str(_last_join[1])
+	var av := str(_last_join[2])
+	_portal_to = address
+	_came_from = from
+	net.disconnect_now("Travelling through a portal to %s..." % address)
+	_on_connect_pressed.call_deferred(address, nick, av)
+
+
+## /back: return to the server you came from through a portal.
+func _go_back() -> void:
+	if _came_from == "" or _last_join.size() != 4:
+		ui.add_chat("sys", "", "/back takes you to the server you came from through a portal, and you haven't used one yet.")
+		return
+	var to := _came_from
+	_came_from = net.address
+	_portal_to = to
+	var nick := str(_last_join[1])
+	var av := str(_last_join[2])
+	net.disconnect_now("Going back to %s..." % to)
+	_on_connect_pressed.call_deferred(to, nick, av)
+
+
 func _on_disconnected(reason: String) -> void:
 	var was_playing := player != null
+	if not was_playing:
+		_portal_to = ""   # a portal trip that didn't get there
+	ui.visitors.close()
+	ui.set_events([])
+	voice.clear()
+	voice.allowed = false
 	radio.stop()
 	sky.lock_hour = -1.0
 	_plot_radio = ""
@@ -788,6 +868,26 @@ func _on_message(msg: Dictionary) -> void:
 			else:
 				ui.toast("Discovered: " + str(e.get("name", "")))
 				audio.chime()
+		"grow":
+			world.on_grow(msg)
+			if interact:
+				interact.on_grow(msg)
+		"grown":
+			if interact:
+				interact.on_grow(msg)
+		"guestbook": ui.visitors.show_guestbook(msg)
+		"events":
+			Garden.sync(float(msg.get("now", 0)))
+			var evs = msg.get("list", [])
+			ui.set_events(evs if evs is Array else [])
+		"blueprint":
+			if builder:
+				builder.receive_blueprint(msg)
+		"note":
+			if instruments:
+				instruments.on_note(msg)
+		"voice": voice.on_voice(msg)
+		"pet": _set_pet(int(msg.get("id", 0)), str(msg.get("sp", "")))
 		"journal_remove":
 			var key := str(msg.get("key", ""))
 			journal = journal.filter(func(x: Dictionary) -> bool: return str(x.get("key", "")) != key)
@@ -834,6 +934,7 @@ func _set_perms(new_role: String, list: Array, announce: bool) -> void:
 	perms = {}
 	for p in list:
 		perms[str(p)] = true
+	voice.allowed = _voice_on and can("chat")
 	if player:
 		player.allow_flight = bool(limits.get("allow_flight", true)) and can("fly")
 	# switch off any tool the new role doesn't allow
@@ -1012,6 +1113,8 @@ func _add_remote(p: Dictionary) -> void:
 	_refresh_players()
 	if str(p.get("avatar", "")) != "":
 		_want_avatar(str(p["avatar"]), id)
+	if str(p.get("pet", "")) != "":
+		_set_pet(id, str(p["pet"]))
 
 
 func _on_states(list: Array) -> void:
@@ -1207,6 +1310,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_action_pressed("ui_cancel"):
 			ui.postcards.close()
 		return
+	if ui.visitors.open:
+		if event.is_action_pressed("ui_cancel"):
+			ui.visitors.close()
+		return
 	if ui.chat_open:
 		if event.is_action_pressed("ui_cancel"):
 			ui.close_chat()
@@ -1223,6 +1330,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			ui.toggle_catalog()
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		return
+	if instruments and instruments.playing != null:
+		# at an instrument: 1-8 play notes; Esc stops (F does too, through use)
+		if event.is_action_pressed("ui_cancel"):
+			instruments.stop()
+			get_viewport().set_input_as_handled()
+			return
+		var key := event as InputEventKey
+		if key and key.pressed and not key.echo and key.keycode >= KEY_1 and key.keycode <= KEY_8:
+			instruments.press(key.keycode - KEY_1)
+			get_viewport().set_input_as_handled()
+			return
 	if ui.plot_open:
 		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("plot_panel"):
 			ui.toggle_plot_panel(Vector2i.ZERO, null)
@@ -1309,7 +1427,8 @@ func _process(delta: float) -> void:
 	if player == null or world.gen == null:
 		return
 	player.input_enabled = not (ui.chat_open or ui.prompt_open or ui.catalog_open or ui.pause_open or photo.active or ui.plot_open
-		or ui.postcards.open)
+		or ui.postcards.open or ui.visitors.open)
+	ui.tick_events(delta)
 	if interact:
 		interact.enabled = player.input_enabled and not builder.active and not terrain.active
 	_update_perf(delta)
@@ -1402,3 +1521,20 @@ func _process(delta: float) -> void:
 			if not known:
 				net.send({"t": "discover", "rg": [int(lm["rx"]), int(lm["ry"])]})
 				_discover_cd = 5.0
+
+
+## Someone's pet (or yours, id == my_id): "" leaves it at home.
+func _set_pet(id: int, sp: String) -> void:
+	var who: Node3D = player if id == my_id else remotes.get(id)
+	if who == null or not is_instance_valid(who):
+		return
+	var old := who.get_node_or_null("Pet")
+	if old:
+		old.queue_free()
+		old.name = "PetGone"
+	if sp == "" or wildlife == null:
+		return
+	var av = who.get("avatar")
+	var pet := Pet.make(sp, wildlife, who, av as Avatar, world)
+	if pet:
+		who.add_child(pet)

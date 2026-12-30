@@ -54,6 +54,8 @@ type Player struct {
 	chunkBucket, buildBucket, pasteBucket, chatBucket, shoutBucket, terrainBucket, nameBucket, useBucket, photoBucket, fishBucket *Bucket
 	travelBucket, mapBucket                                                                                                       *Bucket
 	avatarBucket, avatarGetBucket, miscBucket                                                                                     *Bucket
+	noteBucket, voiceBucket                                                                                                       *Bucket
+	pet                                                                                                                           string // pets.go
 	strikes                                                                                                                       int
 }
 
@@ -75,11 +77,13 @@ type Hub struct {
 	ipMu    sync.Mutex
 	ipConns map[string]int
 
-	certPEM   string
-	cfgPath   string
-	spots     *SpotBook
-	landmarks *LandmarkBook // player-made, hidden (userlandmarks.go)
-	photos    *PhotoBook    // albums for postcards and frames (photos.go)
+	certPEM    string
+	cfgPath    string
+	spots      *SpotBook
+	landmarks  *LandmarkBook // player-made, hidden (userlandmarks.go)
+	photos     *PhotoBook    // albums for postcards and frames (photos.go)
+	guestbooks *Guestbooks   // signatures in guestbook pieces (guestbook.go)
+	events     *EventBook    // upcoming player events (events.go)
 
 	authMu     sync.Mutex
 	authRecent float64
@@ -97,6 +101,8 @@ func NewHub(cfg Config) (*Hub, error) {
 	h.spots = loadSpots(cfg.DataDir)
 	h.landmarks = loadLandmarks(cfg.DataDir)
 	h.photos = loadPhotos(cfg.DataDir)
+	h.guestbooks = loadGuestbooks(cfg.DataDir)
+	h.events = loadEvents(cfg.DataDir)
 	h.store, err = NewStore(disk, &h.cfg)
 	if err != nil {
 		return nil, err
@@ -348,7 +354,8 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 		color: int(fp[0]) % 8, avatar: acct.Avatar, moved: time.Now(),
 		chunkBucket: NewBucket(60, 300), buildBucket: NewBucket(10, 30), useBucket: NewBucket(4, 8), photoBucket: NewBucket(4, 20), fishBucket: NewBucket(1.0/3, 2), travelBucket: NewBucket(0.2, 2), mapBucket: NewBucket(0.5, 3), nameBucket: NewBucket(1.0/20, 2), terrainBucket: NewBucket(3000, 6000), pasteBucket: NewBucket(40, 512), chatBucket: NewBucket(1, 6),
 		shoutBucket: NewBucket(0.1, 2), avatarBucket: NewBucket(1.0/30, 2), avatarGetBucket: NewBucket(2, 20),
-		miscBucket: NewBucket(4, 10),
+		miscBucket: NewBucket(4, 10), noteBucket: NewBucket(10, 24), voiceBucket: NewBucket(voiceBytesPerSec, voiceBytesPerSec*2),
+		pet: acct.Pet,
 	}
 	h.nextID++
 	if !p.can("avatar") {
@@ -375,6 +382,8 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 		"server": h.cfg.ServerName, "motd": h.cfg.MOTD, "admin": admin, "role": role, "perms": permList(perms), "color": p.color,
 		"spawn": M{"c": p.chunk, "p": p.pos}, "limits": h.cfg.Limits, "journal": journal, "seen": seenList(acct), "critters": h.cfg.Critters,
 		"postcards": h.postcardList(acct), "album": h.albumIDs(p.fp), "caught": caughtOf(acct),
+		"events": h.eventList(), "now": time.Now().Unix(), "grow_secs": h.growSecs(), "portals": h.cfg.AllowPortals,
+		"pet": p.pet, "voice": h.cfg.Voice, "voice_radius": voiceRadius,
 		"avatar": p.avatar, "max_radius": h.cfg.MaxRadiusChunks,
 		"time": h.worldTime(), "frozen": h.rec.Meta.TimeFrozen, "weather": h.rec.Meta.Weather, "day_len": h.cfg.DayLengthMin * 60, "spots": h.spotList(), "max_players": h.cfg.MaxPlayers,
 		"pre": h.cfg.prefixFor(role).Tag, "pc": h.cfg.prefixFor(role).Color,
@@ -382,14 +391,14 @@ func (h *Hub) join(c *Conn, fp, reqName string) (*Player, string) {
 	})
 	others := []M{}
 	for _, o := range h.players {
-		others = append(others, h.withPrefix(o, M{"id": o.id, "name": o.name, "avatar": o.avatar, "color": o.color}))
+		others = append(others, h.withPrefix(o, M{"id": o.id, "name": o.name, "avatar": o.avatar, "color": o.color, "pet": o.pet}))
 	}
 	c.Send(M{"t": "players", "list": others})
 	h.players[p.id] = p
 	if firstAdmin {
 		p.notice("You're the first player on this server, so you're its admin. Type /help for admin commands (/setspawn, /maxplayers, /kick, /ban, /backup...).")
 	}
-	h.broadcast(h.withPrefix(p, M{"t": "join", "id": p.id, "name": p.name, "avatar": p.avatar, "color": p.color}), p)
+	h.broadcast(h.withPrefix(p, M{"t": "join", "id": p.id, "name": p.name, "avatar": p.avatar, "color": p.color, "pet": p.pet}), p)
 	h.broadcast(M{"t": "chat", "k": "sys", "text": p.name + " washed ashore."}, p)
 	return p, ""
 }
@@ -479,6 +488,14 @@ func (h *Hub) handle(p *Player, in *In) {
 		h.onPhotoGet(p, in)
 	case "postcard":
 		h.onPostcard(p, in)
+	case "gb_get", "gb_sign", "gb_clear":
+		h.onGuestbook(p, in)
+	case "bp_send":
+		h.onBlueprintSend(p, in)
+	case "note":
+		h.onNote(p, in)
+	case "voice":
+		h.onVoice(p, in)
 	case "frame":
 		h.onFrame(p, in)
 	case "blackout":
@@ -618,6 +635,9 @@ func (h *Hub) tickLoop() {
 	for range t.C {
 		h.mu.Lock()
 		tick++
+		if tick%50 == 0 {
+			h.tickEvents(time.Now())
+		}
 		if tick%10 == 0 {
 			// once a second: keep charted land loaded around everyone
 			near := make([][2]int64, 0, len(h.players))

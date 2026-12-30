@@ -23,6 +23,7 @@ var _waiting := false
 var _t := 0.0
 var _probe := 0.0
 var _build_task := -1
+var _updating := false          # rebuilding an older server (it's still there if that fails)
 var _build_out := {}
 
 
@@ -65,7 +66,27 @@ func start() -> void:
 	if bin == "":
 		_try_build()
 		return
+	if _is_stale(bin):
+		# the game was updated since the server was built: rebuild it in place
+		_updating = true
+		_try_build(bin, "Updating the local server to match the game (about a minute)...")
+		return
 	_launch(bin)
+
+
+## True when the server's source here is newer than a program we built from
+## it (never for one shipped next to the game: there's no source to rebuild).
+func _is_stale(bin: String) -> bool:
+	if bin == _candidates()[0]:
+		return false
+	var src := _server_src()
+	if not FileAccess.file_exists(src.path_join("main.go")):
+		return false
+	var built := FileAccess.get_modified_time(bin)
+	for fn in DirAccess.get_files_at(src):
+		if fn.ends_with(".go") and not fn.ends_with("_test.go") and FileAccess.get_modified_time(src.path_join(fn)) > built:
+			return true
+	return false
 
 
 func _launch(bin: String) -> void:
@@ -85,14 +106,14 @@ func _launch(bin: String) -> void:
 
 
 ## A first-time build with Go, if the source is here and Go is installed.
-func _try_build() -> void:
+func _try_build(out_path: String = "", message: String = "Building the local server (first time only, about a minute)...") -> void:
 	var src := _server_src()
 	if not FileAccess.file_exists(src.path_join("main.go")):
 		failed.emit("The local server isn't included. Put driftwide-server next to the game, or build it: cd server && go build -o driftwide-server .")
 		return
-	var out := base_dir().path_join(_exe_name())
+	var out := out_path if out_path != "" else base_dir().path_join(_exe_name())
 	DirAccess.make_dir_recursive_absolute(base_dir())
-	status.emit("Building the local server (first time only, about a minute)...")
+	status.emit(message)
 	_build_out = {}
 	var res := _build_out
 	_build_task = WorkerThreadPool.add_task(func() -> void:
@@ -157,6 +178,13 @@ func _process(delta: float) -> void:
 		WorkerThreadPool.wait_for_task_completion(_build_task)
 		_build_task = -1
 		var bin := find_binary()
+		if _updating and int(_build_out.get("code", 1)) != 0 and bin != "":
+			# couldn't rebuild (say Go isn't installed): the older server still works
+			_updating = false
+			status.emit("Couldn't update the local server, so using the older one: the newest pieces won't work there.")
+			_launch(bin)
+			return
+		_updating = false
 		if int(_build_out.get("code", 1)) != 0 or bin == "":
 			var why := str(_build_out.get("log", "")).strip_edges()
 			if why == "" or int(_build_out.get("code", 1)) == -1:

@@ -13,6 +13,7 @@ var _has_target := false
 var _tag: Label3D
 var _bubble: Label3D
 var _bubble_time := 0.0
+var _talk: Label3D             # shown while their voice is coming through
 
 
 func setup(p_id: int, p_name: String, p_color: int) -> void:
@@ -75,3 +76,13 @@ func _process(delta: float) -> void:
 		_bubble_time -= delta
 		if _bubble_time <= 0.0:
 			_bubble.visible = false
+
+
+## Voice chat: a little sign over their head while you can hear them.
+func set_talking(on: bool) -> void:
+	if _talk == null:
+		if not on:
+			return
+		_talk = _label(2.95, 40, Color(0.55, 1.0, 0.75))
+		_talk.text = "((( talking )))"
+	_talk.visible = on

@@ -41,7 +41,7 @@ func (h *Hub) onUse(p *Player, in *In) {
 		return
 	}
 	n := useStates[piece.K]
-	if n == 0 {
+	if n == 0 && !isGarden(piece.K) {
 		return
 	}
 	pos := [3]float64{float64(piece.P[0]), float64(piece.P[1]), float64(piece.P[2])}
@@ -50,6 +50,10 @@ func (h *Hub) onUse(p *Player, in *In) {
 	}
 	if !h.canUse(p, c) {
 		p.notice("The owner of this plot keeps their things to themselves.")
+		return
+	}
+	if isGarden(piece.K) {
+		h.water(p, c, piece)
 		return
 	}
 	s := (piece.S + 1) % n

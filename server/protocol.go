@@ -86,6 +86,9 @@ type In struct {
 	Photo string `json:"photo"` // a photo's id
 	To    string `json:"to"`    // a player's name (or name#tag)
 	Note  string `json:"note"`
+
+	// blueprints sent to another player
+	Data string `json:"data"`
 }
 
 // BuildReq is one piece inside a build_many (paste) request.

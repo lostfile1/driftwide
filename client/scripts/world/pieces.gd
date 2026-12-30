@@ -1,5 +1,5 @@
 class_name Pieces
-## The building catalog: 51 pieces in 7 categories. Each piece is described
+## The building catalog: 64 pieces in 7 categories. Each piece is described
 ## as a few simple shapes and built into a low-poly, vertex-coloured mesh.
 ## Origin = bottom centre. Walls run along X and are 0.2 m thick in Z.
 ##
@@ -7,7 +7,14 @@ class_name Pieces
 ## new pieces at the END of the list (and raise piece_types on the server).
 
 const STEPS := 24                      # rotation steps (15 degrees)
-const TEXT_KINDS := [45, 46]
+const TEXT_KINDS := [45, 46, 56]
+const ZIPLINE := 51
+const GUESTBOOK := 55
+const PORTAL := 56
+const ZIP_ANCHOR := Vector3(0, 3.85, 0)   # where the cable hangs from a Zipline Post
+const WATER := Color(0.22, 0.58, 0.72)
+const WATER_LAYER := 8                    # physics layer of swimmable water volumes
+const NOWALK_LAYER := 2                   # pieces you walk through (water); building tools still see them
 
 const COLORS := [
 	Color(0.82, 0.68, 0.45), Color(0.6, 0.45, 0.3), Color(0.38, 0.25, 0.16), Color(0.95, 0.93, 0.86),
@@ -176,6 +183,78 @@ static var CATALOG := [
 		["box", Vector3(-0.5, 0, -0.03), Vector3(0.5, 0.07, 0.03), 1.0], ["box", Vector3(-0.5, 0.73, -0.03), Vector3(0.5, 0.8, 0.03), 1.0],
 		["box", Vector3(-0.5, 0.07, -0.03), Vector3(-0.43, 0.73, 0.03), 1.0], ["box", Vector3(0.43, 0.07, -0.03), Vector3(0.5, 0.73, 0.03), 1.0],
 		["box", Vector3(-0.43, 0.07, -0.025), Vector3(0.43, 0.73, 0.0), Color(0.2, 0.18, 0.16)]]},
+	# --- Getting around, gardens and visitors (51-56)
+	# A Zipline Post links to the nearest post of the SAME colour within 120 m.
+	{"name": "Zipline Post", "cat": 2, "size": Vector3(0.6, 4.2, 0.6), "use": "zipline", "parts": [
+		["prism", Vector3.ZERO, Vector3(0, 4.0, 0), 0.13, 0.11, 6, 1.0],
+		["box", Vector3(-0.3, 3.7, -0.06), Vector3(0.3, 3.82, 0.06), WOOD], ["prism", Vector3(0, 3.85, -0.08), Vector3(0, 3.85, 0.08), 0.1, 0.1, 8, Color(0.3, 0.3, 0.32)],
+		["box", Vector3(-0.22, 0.0, -0.22), Vector3(0.22, 0.25, 0.22), STONE]]},
+	# Garden pieces grow over real time ("grow": the parts at each stage);
+	# "parts" is how they look fully grown (for the catalog and the ghost).
+	{"name": "Palm Sapling", "cat": 5, "size": Vector3(1, 7, 1), "use": "garden", "parts": [["palm"]], "grow": [
+		[["blob", Vector3(0, 0, 0), Vector3(0.4, 0.12, 0.4), Color(0.32, 0.22, 0.13)], ["leaves", Vector3(0, 0.1, 0), 3, 0.22, LEAF]],
+		[["blob", Vector3(0, 0, 0), Vector3(0.4, 0.12, 0.4), Color(0.32, 0.22, 0.13)], ["prism", Vector3.ZERO, Vector3(0.03, 0.7, 0), 0.06, 0.045, 5, Color(0.55, 0.42, 0.28)],
+			["leaves", Vector3(0.03, 0.7, 0), 5, 0.55, LEAF]],
+		[["prism", Vector3.ZERO, Vector3(0.1, 2.4, 0), 0.12, 0.08, 6, Color(0.55, 0.42, 0.28)], ["leaves", Vector3(0.1, 2.4, 0), 7, 1.2, LEAF]],
+		[["palm"]]]},
+	{"name": "Flower Seeds", "cat": 5, "size": Vector3(2, 0.4, 1), "use": "garden", "parts": [["flowerbed"]], "grow": [
+		[["seedbed", 0]], [["seedbed", 1]], [["seedbed", 2]], [["flowerbed"]]]},
+	{"name": "Veggie Patch", "cat": 5, "size": Vector3(2, 0.6, 2), "use": "garden", "parts": [["veggies", 3]], "grow": [
+		[["veggies", 0]], [["veggies", 1]], [["veggies", 2]], [["veggies", 3]]]},
+	{"name": "Guestbook", "cat": 4, "size": Vector3(0.6, 1.15, 0.5), "use": "guestbook", "parts": [
+		["box", Vector3(-0.2, 0, -0.2), Vector3(0.2, 0.06, 0.2), 0.8], ["box", Vector3(-0.05, 0.06, -0.05), Vector3(0.05, 0.9, 0.05), 1.0],
+		["wedge_back", Vector3(-0.3, 0.88, -0.22), Vector3(0.3, 1.02, 0.22), 1.0],
+		["wedge_back", Vector3(-0.27, 0.99, -0.19), Vector3(-0.01, 1.11, 0.19), Color(0.97, 0.95, 0.88)],
+		["wedge_back", Vector3(0.01, 0.99, -0.19), Vector3(0.27, 1.11, 0.19), Color(0.97, 0.95, 0.88)],
+		["box", Vector3(-0.012, 1.0, -0.19), Vector3(0.012, 1.12, 0.19), Color(0.55, 0.15, 0.12)]]},
+	# A Portal sends you to another Driftwide server (its text is the address).
+	{"name": "Portal", "cat": 6, "size": Vector3(2.6, 3.4, 0.6), "use": "portal", "light": [Vector3(0, 1.5, 0), Color(0.45, 0.95, 1.0), 7.0],
+		"text": [Vector3(0, 3.14, 0.31), 0.0, Vector2(2.2, 0.3)], "parts": [
+		["box", Vector3(-1.3, 0, -0.3), Vector3(-0.9, 2.9, 0.3), 1.0], ["box", Vector3(0.9, 0, -0.3), Vector3(1.3, 2.9, 0.3), 1.0],
+		["box", Vector3(-1.4, 2.9, -0.3), Vector3(1.4, 3.4, 0.3), 1.0],
+		["box", Vector3(-1.38, 0, -0.32), Vector3(-0.82, 0.25, 0.32), 0.8], ["box", Vector3(0.82, 0, -0.32), Vector3(1.38, 0.25, 0.32), 0.8],
+		["box", Vector3(-0.9, 0.05, -0.02), Vector3(0.9, 2.9, 0.02), Color(0.45, 1.3, 1.5)],
+		["blob", Vector3(0, 1.45, 0), Vector3(0.55, 0.9, 0.05), Color(0.8, 1.6, 1.7)]]},
+	# --- Instruments (57-59): press F to play, number keys 1-8 for notes
+	{"name": "Steel Drum", "cat": 4, "size": Vector3(0.9, 1.0, 0.9), "use": "instrument", "instrument": "steel", "parts": [
+		["prism", Vector3(0.3, 0, 0), Vector3(0.22, 0.82, 0), 0.025, 0.025, 4, Color(0.3, 0.3, 0.32)],
+		["prism", Vector3(-0.15, 0, 0.26), Vector3(-0.11, 0.82, 0.19), 0.025, 0.025, 4, Color(0.3, 0.3, 0.32)],
+		["prism", Vector3(-0.15, 0, -0.26), Vector3(-0.11, 0.82, -0.19), 0.025, 0.025, 4, Color(0.3, 0.3, 0.32)],
+		["prism", Vector3(0, 0.72, 0), Vector3(0, 0.96, 0), 0.42, 0.43, 14, 1.0],
+		["prism", Vector3(0, 0.955, 0), Vector3(0, 0.975, 0), 0.43, 0.4, 14, Color(0.78, 0.78, 0.8)],
+		["blob", Vector3(0.18, 0.975, 0), Vector3(0.1, 0.012, 0.08), Color(0.55, 0.55, 0.58)],
+		["blob", Vector3(-0.12, 0.975, 0.15), Vector3(0.09, 0.012, 0.08), Color(0.55, 0.55, 0.58)],
+		["blob", Vector3(-0.12, 0.975, -0.15), Vector3(0.09, 0.012, 0.08), Color(0.55, 0.55, 0.58)],
+		["blob", Vector3(0.0, 0.977, 0), Vector3(0.07, 0.01, 0.07), Color(0.5, 0.5, 0.53)]]},
+	{"name": "Ukulele", "cat": 4, "size": Vector3(0.5, 1.0, 0.4), "use": "instrument", "instrument": "uke", "parts": [
+		["box", Vector3(-0.18, 0, -0.15), Vector3(0.18, 0.05, 0.15), WOOD], ["box", Vector3(-0.02, 0.05, -0.1), Vector3(0.02, 0.32, -0.06), WOOD],
+		["blob", Vector3(0, 0.34, 0), Vector3(0.17, 0.15, 0.06), 1.0], ["blob", Vector3(0, 0.55, 0), Vector3(0.13, 0.12, 0.055), 1.0],
+		["blob", Vector3(0, 0.47, 0.05), Vector3(0.045, 0.045, 0.01), Color(0.12, 0.08, 0.05)],
+		["box", Vector3(-0.028, 0.62, -0.015), Vector3(0.028, 0.92, 0.025), Color(0.35, 0.22, 0.12)],
+		["box", Vector3(-0.045, 0.92, -0.02), Vector3(0.045, 1.0, 0.025), Color(0.3, 0.18, 0.1)],
+		["box", Vector3(-0.05, 0.3, 0.04), Vector3(0.05, 0.32, 0.065), Color(0.2, 0.13, 0.08)]]},
+	{"name": "Bongos", "cat": 4, "size": Vector3(0.75, 0.78, 0.45), "use": "instrument", "instrument": "bongo", "parts": [
+		["box", Vector3(-0.3, 0, -0.18), Vector3(0.32, 0.05, 0.18), WOOD], ["box", Vector3(-0.03, 0.05, -0.03), Vector3(0.03, 0.5, 0.03), WOOD],
+		["box", Vector3(-0.18, 0.5, -0.04), Vector3(0.2, 0.55, 0.04), WOOD],
+		["prism", Vector3(-0.17, 0.5, 0), Vector3(-0.17, 0.74, 0), 0.1, 0.13, 10, 1.0],
+		["prism", Vector3(0.19, 0.5, 0), Vector3(0.19, 0.72, 0), 0.12, 0.16, 10, 1.0],
+		["prism", Vector3(-0.17, 0.74, 0), Vector3(-0.17, 0.76, 0), 0.135, 0.135, 10, Color(0.92, 0.86, 0.72)],
+		["prism", Vector3(0.19, 0.72, 0), Vector3(0.19, 0.74, 0), 0.165, 0.165, 10, Color(0.92, 0.86, 0.72)]]},
+	# --- Water (60-63). "water" parts get the water shader; "nowalk" pieces
+	# you pass through; "swim" is the volume you can swim in.
+	{"name": "Deep Water", "cat": 5, "size": Vector3(2, 2, 2), "nowalk": true, "swim": [Vector3(-1, 0, -1), Vector3(1, 2, 1)],
+		"parts": [["water", Vector3(-1, 0, -1), Vector3(1, 2, 1)]]},
+	{"name": "Shallow Water", "cat": 5, "size": Vector3(2, 0.5, 2), "nowalk": true, "swim": [Vector3(-1, 0, -1), Vector3(1, 0.5, 1)],
+		"parts": [["water", Vector3(-1, 0, -1), Vector3(1, 0.5, 1)]]},
+	{"name": "Waterfall", "cat": 5, "size": Vector3(2, 4, 0.4), "nowalk": true, "spray": [Vector3(0, 0.1, 0.2), 0.7],
+		"parts": [["water", Vector3(-1, 0, -0.15), Vector3(1, 4, 0.15)], ["water", Vector3(-1.05, 3.85, -0.2), Vector3(1.05, 4.0, 0.2)]]},
+	{"name": "Fountain", "cat": 5, "size": Vector3(2, 1.6, 2), "spray": [Vector3(0, 1.45, 0), 1.0], "parts": [
+		["prism", Vector3(0, 0, 0), Vector3(0, 0.45, 0), 1.0, 0.98, 16, 1.0],
+		["prism", Vector3(0, 0, 0), Vector3(0, 0.12, 0), 0.9, 0.9, 16, 0.8],
+		["water", Vector3(-0.66, 0.12, -0.66), Vector3(0.66, 0.4, 0.66)],
+		["prism", Vector3(0, 0.12, 0), Vector3(0, 1.1, 0), 0.14, 0.1, 8, 1.0],
+		["prism", Vector3(0, 1.0, 0), Vector3(0, 1.15, 0), 0.32, 0.28, 12, 1.0],
+		["water", Vector3(-0.2, 1.1, -0.2), Vector3(0.2, 1.4, 0.2)]]},
 ]
 
 static var _cache := {}
@@ -223,16 +302,28 @@ static func is_off(kind: int, s: int) -> bool:
 
 ## The piece's mesh; `off` darkens its glowing parts (anything brighter than
 ## white, like flames and lamp glass) to cold embers.
-static func mesh(kind: int, color_idx: int, off: bool = false) -> ArrayMesh:
-	var key := (kind * 100 + color_idx) * 2 + (1 if off else 0)
+static func mesh(kind: int, color_idx: int, off: bool = false, stage: int = -1) -> ArrayMesh:
+	var d := def(kind)
+	if not d.has("grow"):
+		stage = -1
+	var key := ((kind * 100 + color_idx) * 2 + (1 if off else 0)) * 5 + stage + 1
 	if _cache.has(key):
 		return _cache[key]
 	PropMeshes.ensure()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c: Color = COLORS[clampi(color_idx, 0, COLORS.size() - 1)]
-	for part in def(kind)["parts"]:
-		_part(st, part, c)
+	var parts: Array = d["parts"] if stage < 0 else d["grow"][clampi(stage, 0, 3)]
+	var drawn := 0
+	for part in parts:
+		if str(part[0]) != "water":
+			_part(st, part, c)
+			drawn += 1
+	if drawn == 0:
+		# all water (drawn separately, see water_mesh)
+		var empty := ArrayMesh.new()
+		_cache[key] = empty
+		return empty
 	st.index()
 	# (the colours are read before they go to the GPU, where they're clamped)
 	var arrays := st.commit_to_arrays()
@@ -313,6 +404,49 @@ static func _part(st: SurfaceTool, p: Array, c: Color) -> void:
 					0.06, 0.04, 5, WOOD * (0.9 + 0.1 * (i % 2)), WOOD)
 			PropMeshes.blob(st, Vector3(0, 0.28, 0), Vector3(0.2, 0.3, 0.2), FLAME, 4)
 			PropMeshes.blob(st, Vector3(0, 0.55, 0), Vector3(0.1, 0.18, 0.1), Color(1.8, 1.4, 0.5), 5)
+		"seedbed":
+			# Flower Seeds before they flower: bare soil, then sprouts, then buds
+			var g := int(p[1])
+			box(st, Vector3(-1, 0, -0.5), Vector3(1, 0.2, 0.5), WOOD)
+			box(st, Vector3(-0.95, 0.2, -0.45), Vector3(0.95, 0.24, 0.45), Color(0.3, 0.2, 0.12))
+			if g == 0:
+				for i in 6:
+					box(st, Vector3(-0.8 + 0.3 * i, 0.24, -0.04), Vector3(-0.74 + 0.3 * i, 0.255, 0.04), Color(0.22, 0.14, 0.08))
+			for i in (10 if g > 0 else 0):
+				var x := -0.8 + 0.18 * i
+				var z := -0.2 if i % 2 == 0 else 0.2
+				var top := 0.29 if g == 1 else 0.36
+				PropMeshes.prism(st, Vector3(x, 0.24, z), Vector3(x, top, z), 0.012, 0.012, 3, LEAF, LEAF)
+				if g == 2:
+					PropMeshes.blob(st, Vector3(x, top + 0.015, z), Vector3(0.025, 0.035, 0.025), LEAF * 1.2, i)
+				else:
+					PropMeshes.blob(st, Vector3(x, top, z), Vector3(0.04, 0.012, 0.03), LEAF * 1.15, i)
+		"veggies":
+			# Veggie Patch: rows of sprouts that fill out into leafy rows with
+			# pumpkins and melons
+			var g := int(p[1])
+			box(st, Vector3(-1, 0, -1), Vector3(1, 0.18, 1), c * 0.9)
+			box(st, Vector3(-0.92, 0.18, -0.92), Vector3(0.92, 0.22, 0.92), Color(0.3, 0.2, 0.12))
+			for row in 3:
+				var z := -0.6 + 0.6 * row
+				box(st, Vector3(-0.85, 0.22, z - 0.1), Vector3(0.85, 0.27, z + 0.1), Color(0.26, 0.17, 0.1))
+				for i in 5:
+					var x := -0.68 + 0.34 * i
+					var at := Vector3(x, 0.27, z)
+					match g:
+						0:
+							pass
+						1:
+							PropMeshes.leaf(st, at, Vector3(1, 0, 0.3), 0.1, 0.05, 0.5, 0.4, LEAF, 2)
+							PropMeshes.leaf(st, at, Vector3(-1, 0, -0.3), 0.1, 0.05, 0.5, 0.4, LEAF, 2)
+						_:
+							var n := 4 if g == 2 else 6
+							for k in n:
+								var a := TAU * k / n + i
+								PropMeshes.leaf(st, at, Vector3(cos(a), 0, sin(a)), 0.16 if g == 2 else 0.24, 0.09, 0.6, 0.45, LEAF * (0.95 + 0.1 * (k % 2)), 2)
+							if g == 3 and (i + row) % 2 == 0:
+								var crop := Color(1.0, 0.55, 0.15) if row != 1 else Color(0.35, 0.62, 0.25)
+								PropMeshes.blob(st, at + Vector3(0.06, 0.08, 0.04), Vector3(0.11, 0.09, 0.11), crop, i + row * 5)
 		"flowerbed":
 			box(st, Vector3(-1, 0, -0.5), Vector3(1, 0.2, 0.5), WOOD)
 			box(st, Vector3(-0.95, 0.2, -0.45), Vector3(0.95, 0.24, 0.45), Color(0.3, 0.2, 0.12))
@@ -356,21 +490,33 @@ static func fit_font_size(text: String, area: Vector2) -> int:
 	return TEXT_SIZES[TEXT_SIZES.size() - 1]
 
 
-static func make_node(kind: int, color_idx: int, rot: int, text: String = "", s: int = 0) -> StaticBody3D:
+static func make_node(kind: int, color_idx: int, rot: int, text: String = "", s: int = 0, planted: float = 0.0) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	var mi := MeshInstance3D.new()
 	mi.name = "Mesh"
-	mi.mesh = mesh(kind, color_idx, is_off(kind, s))
+	var stage := -1
+	if def(kind).has("grow"):
+		stage = Garden.stage(planted)
+		body.set_meta("stage", stage)
+		body.set_meta("a", planted)
+		body.add_to_group("garden")
+	mi.mesh = mesh(kind, color_idx, is_off(kind, s), stage)
 	mi.material_override = PS2Mat.foliage
 	body.add_child(mi)
+	var d := def(kind)
 	var cs := CollisionShape3D.new()
-	var tm: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+	var solid: ArrayMesh = mi.mesh
+	if solid == null or solid.get_surface_count() == 0:
+		solid = water_mesh(kind, color_idx)   # all water: the tools still need something to aim at
+	var tm: ConcavePolygonShape3D = solid.create_trimesh_shape() if solid else ConcavePolygonShape3D.new()
 	tm.backface_collision = true
 	cs.shape = tm
 	cs.name = "Shape"
 	body.add_child(cs)
+	if bool(d.get("nowalk", false)):
+		body.collision_layer = NOWALK_LAYER
+	add_water(body, kind, color_idx)
 	body.rotation.y = rot_to_yaw(rot)
-	var d := def(kind)
 	if d.has("light"):
 		var li: Array = d["light"]
 		var light := OmniLight3D.new()
@@ -471,3 +617,140 @@ static func nearest_seat(kind: int, local_pos: Vector3):
 			best_d = dd
 			best = sp
 	return best
+
+
+## A garden piece may have grown since it was made: show its current stage.
+## Returns true when it changed.
+static func update_growth(body: Node3D, kind: int, color_idx: int) -> bool:
+	var stage := Garden.stage(float(body.get_meta("a", 0.0)))
+	if stage == int(body.get_meta("stage", -1)):
+		return false
+	body.set_meta("stage", stage)
+	var mi := body.get_node_or_null("Mesh") as MeshInstance3D
+	if mi:
+		mi.mesh = mesh(kind, color_idx, false, stage)
+		var cs := body.get_node_or_null("Shape") as CollisionShape3D
+		if cs:
+			var tm: ConcavePolygonShape3D = mi.mesh.create_trimesh_shape()
+			tm.backface_collision = true
+			cs.shape = tm
+	return true
+
+
+# ------------------------------------------------------------ water
+
+static var _water_cache := {}
+static var _water_mat: ShaderMaterial
+
+## The see-through water of a piece (its "water" parts), or null if it has none.
+## Tinted a little by the piece's colour.
+static func water_mesh(kind: int, color_idx: int) -> ArrayMesh:
+	var key := kind * 100 + color_idx
+	if _water_cache.has(key):
+		return _water_cache[key]
+	var c: Color = COLORS[clampi(color_idx, 0, COLORS.size() - 1)]
+	var tint := c.lerp(WATER, 0.72)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any := false
+	for part in def(kind)["parts"]:
+		if str(part[0]) == "water":
+			box(st, part[1], part[2], tint)
+			any = true
+	var m: ArrayMesh = st.commit() if any else null
+	_water_cache[key] = m
+	return m
+
+
+## Rippling on top, streaming down the sides (waterfalls), see-through.
+static func water_material() -> ShaderMaterial:
+	if _water_mat:
+		return _water_mat
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, unshaded, depth_draw_never;
+varying vec3 wpos;
+varying vec3 wnorm;
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+void fragment() {
+	float side = 1.0 - abs(wnorm.y);
+	float rip = sin(wpos.x * 2.3 + TIME * 1.4) * sin(wpos.z * 2.1 - TIME * 1.1) * 0.5 + 0.5;
+	float lane = sin(wpos.x * 6.0 + wpos.z * 6.0) * 0.5 + 0.5;
+	float flow = smoothstep(0.55, 1.0, fract(wpos.y * 0.9 + TIME * 1.8 + lane * 0.4));
+	float pat = mix(rip, flow, side);
+	ALBEDO = COLOR.rgb * (0.82 + 0.38 * pat);
+	ALPHA = mix(0.55, 0.78, side) + pat * 0.08;
+}
+"""
+	_water_mat = ShaderMaterial.new()
+	_water_mat.shader = sh
+	return _water_mat
+
+
+## Water bits for a piece's node: the see-through mesh, a volume you can swim
+## in, and spray.
+static func add_water(body: StaticBody3D, kind: int, color_idx: int) -> void:
+	var d := def(kind)
+	var wm := water_mesh(kind, color_idx)
+	if wm:
+		var w := MeshInstance3D.new()
+		w.name = "WaterMesh"
+		w.mesh = wm
+		w.material_override = water_material()
+		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(w)
+	if d.has("swim"):
+		var vol: Array = d["swim"]
+		var a: Vector3 = vol[0]
+		var b: Vector3 = vol[1]
+		var area := Area3D.new()
+		area.name = "Swim"
+		area.collision_layer = WATER_LAYER
+		area.collision_mask = 0
+		area.monitoring = false
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = b - a
+		cs.shape = bs
+		cs.position = (a + b) * 0.5
+		area.add_child(cs)
+		area.set_meta("top", b.y)
+		body.add_child(area)
+	if d.has("spray"):
+		var sp: Array = d["spray"]
+		var strength := float(sp[1])
+		var fx := CPUParticles3D.new()
+		fx.name = "Spray"
+		fx.position = sp[0]
+		fx.amount = int(24 * strength) + 8
+		fx.lifetime = 0.9
+		fx.direction = Vector3(0, 1, 0)
+		fx.spread = 25.0 if strength >= 1.0 else 70.0
+		fx.initial_velocity_min = 1.2 * strength
+		fx.initial_velocity_max = 2.6 * strength
+		fx.gravity = Vector3(0, -6.0, 0)
+		var q := QuadMesh.new()
+		q.size = Vector2(0.06, 0.06)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		m.albedo_color = Color(0.9, 0.97, 1.0, 0.75)
+		q.material = m
+		fx.mesh = q
+		body.add_child(fx)
+		body.add_to_group("piece_water_sound")
+
+
+## For ghosts and copies: the piece's mesh, or its water if it's all water.
+static func preview_mesh(kind: int, color_idx: int) -> ArrayMesh:
+	var m := mesh(kind, color_idx)
+	if m.get_surface_count() == 0:
+		var w := water_mesh(kind, color_idx)
+		if w:
+			return w
+	return m

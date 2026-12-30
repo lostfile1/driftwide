@@ -337,7 +337,7 @@ func add_piece(p: Dictionary, pop: bool = false) -> void:
 		return
 	var pos: Array = p["p"]
 	var text := str(p.get("tx", ""))
-	var node := Pieces.make_node(int(p["k"]), int(p["col"]), int(p["r"]), text, int(p.get("s", 0)))
+	var node := Pieces.make_node(int(p["k"]), int(p["col"]), int(p["r"]), text, int(p.get("s", 0)), float(p.get("a", 0)))
 	node.position = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
 	node.set_meta("piece_id", id)
 	node.set_meta("chunk", coord)
@@ -373,7 +373,10 @@ func repaint_piece(id: int, col: int) -> void:
 	var mi := node.get_node_or_null("Mesh") as MeshInstance3D
 	if mi:
 		var k := int(node.get_meta("kind"))
-		mi.mesh = Pieces.mesh(k, col, Pieces.is_off(k, int(node.get_meta("s", 0))))
+		mi.mesh = Pieces.mesh(k, col, Pieces.is_off(k, int(node.get_meta("s", 0))), int(node.get_meta("stage", -1)))
+	var wmi := node.get_node_or_null("WaterMesh") as MeshInstance3D
+	if wmi:
+		wmi.mesh = Pieces.water_mesh(k, col)
 	node.set_meta("col", col)
 
 
@@ -446,3 +449,13 @@ func remove_piece(id: int) -> void:
 	if piece_nodes.has(id):
 		piece_nodes[id].queue_free()
 		piece_nodes.erase(id)
+
+
+## A garden piece was watered: it counts as planted earlier now.
+func set_planted(id: int, planted: float) -> void:
+	if not piece_nodes.has(id):
+		return
+	var node: Node3D = piece_nodes[id]
+	node.set_meta("a", planted)
+	if Pieces.update_growth(node, int(node.get_meta("kind")), int(node.get_meta("col"))):
+		_pop(node)

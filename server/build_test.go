@@ -2024,3 +2024,259 @@ func TestFacesPostcardsFramesFishing(t *testing.T) {
 		t.Fatalf("caught again: %v", c2)
 	}
 }
+
+func TestGardensGuestbooksEventsPortalsBlueprints(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	cfg.PublicAddress = "home.example:7777"
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kai := dial(t, h, "Kai")
+	mo := dial(t, h, "Mo")
+	h.mu.Lock()
+	for _, id := range []int{kai.id, mo.id} {
+		h.players[id].chatBucket = NewBucket(100, 100)
+		h.players[id].photoBucket = NewBucket(100, 100)
+		h.players[id].useBucket = NewBucket(100, 100)
+		h.players[id].buildBucket = NewBucket(100, 100)
+		h.players[id].travelBucket = NewBucket(100, 100)
+	}
+	h.mu.Unlock()
+	for _, c := range []*tc{kai, mo} {
+		c.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 2, 16}, "yaw": 0, "anim": 0})
+		c.send(M{"t": "chunks", "c": [][]int{{0, 0}}})
+	}
+	time.Sleep(150 * time.Millisecond)
+
+	// gardens: planted now, watering moves it on once an hour
+	kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{15, 2, 15}, "k": kindSapling, "r": 0, "col": 0, "n": 1})
+	pl := kai.want("sapling", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(1) })
+	sap := pl["piece"].(map[string]any)
+	planted := int64(sap["a"].(float64))
+	if d := time.Now().Unix() - planted; d < 0 || d > 5 {
+		t.Fatalf("planted %d s ago", d)
+	}
+	sid := sap["id"].(float64)
+	mo.send(M{"t": "use", "c": []int{0, 0}, "id": sid})
+	g := kai.want("grow", func(m M) bool { return m["t"] == "grow" })
+	if int64(g["a"].(float64)) != planted-h.growSecs()/12 {
+		t.Fatalf("watered: %v", g)
+	}
+	mo.send(M{"t": "use", "c": []int{0, 0}, "id": sid})
+	w := mo.want("too soon", func(m M) bool { return m["t"] == "grown" })
+	if w["wait"] == nil {
+		t.Fatalf("watering twice: %v", w)
+	}
+
+	// guestbook: sign, cooldown, owner notified, only the owner clears
+	kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{17, 2, 15}, "k": kindGuestbook, "r": 0, "col": 0, "n": 2})
+	gb := kai.want("guestbook", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(2) })
+	gid := gb["piece"].(map[string]any)["id"].(float64)
+	mo.send(M{"t": "gb_sign", "c": []int{0, 0}, "id": gid, "text": "Lovely beach!"})
+	kai.wantChat("signed your guestbook: \"Lovely beach!\"")
+	book := mo.want("book", func(m M) bool { return m["t"] == "guestbook" })
+	ents := book["entries"].([]any)
+	if len(ents) != 1 || ents[0].(map[string]any)["text"] != "Lovely beach!" || book["can_clear"] != false {
+		t.Fatalf("book: %v", book)
+	}
+	mo.send(M{"t": "gb_sign", "c": []int{0, 0}, "id": gid, "text": "again"})
+	mo.wantChat("a moment ago")
+	mo.send(M{"t": "gb_clear", "c": []int{0, 0}, "id": gid})
+	mo.wantChat("Only the book's owner")
+	kai.send(M{"t": "gb_clear", "c": []int{0, 0}, "id": gid})
+	kai.wantChat("Guestbook cleared")
+
+	// portals: need a sensible address that isn't this server
+	for _, bad := range []string{"", "http://x.com", "two words", "home.example:7777", "x.com:99999"} {
+		kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{19, 2, 15}, "k": kindPortal, "r": 0, "col": 0, "tx": bad})
+		kai.wantChat("Can't build")
+	}
+	kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{19, 2, 15}, "k": kindPortal, "r": 0, "col": 0, "tx": "far.example", "n": 3})
+	po := kai.want("portal", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(3) })
+	if tx := po["piece"].(map[string]any)["tx"]; tx != "far.example:7777" {
+		t.Fatalf("portal address %v", tx)
+	}
+
+	// events: post, list, go, limit, cancel
+	kai.send(M{"t": "chat", "text": "/event 30 Beach party"})
+	ev := mo.want("events", func(m M) bool { return m["t"] == "events" })
+	if l := ev["list"].([]any); len(l) != 1 || l[0].(map[string]any)["title"] != "Beach party" {
+		t.Fatalf("events: %v", ev)
+	}
+	mo.wantChat("posted an event: Beach party, in 30 min")
+	mo.send(M{"t": "state", "c": []int{1, 0}, "p": []float64{5, 2, 5}, "yaw": 0, "anim": 0})
+	mo.send(M{"t": "chat", "text": "/event go 1"})
+	mo.wantChat("You're at Beach party")
+	kai.send(M{"t": "chat", "text": "/event 2h Sunset swim"})
+	kai.wantChat("posted an event: Sunset swim")
+	kai.send(M{"t": "chat", "text": "/event 1d Third"})
+	kai.wantChat("this server's limit")
+	kai.send(M{"t": "chat", "text": "/event 9d Too far"})
+	kai.wantChat("at most a week")
+	mo.send(M{"t": "chat", "text": "/event cancel 1"})
+	mo.wantChat("no event like that")
+	kai.send(M{"t": "chat", "text": "/event cancel sunset"})
+	kai.wantChat("was cancelled")
+	// starting: announced once, then gone two hours later
+	h.mu.Lock()
+	h.tickEvents(time.Now().Add(31 * time.Minute))
+	h.mu.Unlock()
+	mo.wantChat("Starting now: Beach party")
+	h.mu.Lock()
+	h.tickEvents(time.Now().Add(3 * time.Hour))
+	n := len(h.events.List)
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d events left", n)
+	}
+
+	// blueprints go straight to someone online
+	kai.send(M{"t": "bp_send", "to": "Mo", "name": "Hut", "data": `{"version":1,"pieces":[]}`})
+	kai.wantChat("Sent the blueprint 'Hut' to Mo#")
+	bp := mo.want("blueprint", func(m M) bool { return m["t"] == "blueprint" })
+	if bp["name"] != "Hut" || !strings.HasPrefix(bp["from"].(string), "Kai#") {
+		t.Fatalf("blueprint: %v", bp)
+	}
+	kai.send(M{"t": "bp_send", "to": "Mo", "name": "Bad", "data": `{not json`})
+	kai.wantChat("can't be sent")
+}
+
+func TestPortalAddress(t *testing.T) {
+	good := map[string]string{"a.b": "a.b:7777", "a.b:80": "a.b:80", "1.2.3.4:9": "1.2.3.4:9", "[::1]:7000": "[::1]:7000"}
+	for in, want := range good {
+		if got, why := portalAddress(in); got != want || why != "" {
+			t.Errorf("%q -> %q %q", in, got, why)
+		}
+	}
+	for _, in := range []string{"", "::1", "a b", "driftwide://x", "a.b:0", "a.b:x"} {
+		if _, why := portalAddress(in); why == "" {
+			t.Errorf("%q accepted", in)
+		}
+	}
+	for in, want := range map[string]time.Duration{"30": 30 * time.Minute, "2h": 2 * time.Hour, "1d": 24 * time.Hour, "now": 0, "1h30m": 90 * time.Minute} {
+		if d, ok := parseWhen(in); !ok || d != want {
+			t.Errorf("when %q -> %v", in, d)
+		}
+	}
+}
+
+func TestHeartsPetsNotesVoice(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.FirstPlayerAdmin = false
+	cfg.DataDir = t.TempDir()
+	cfg.PowBaseBits, cfg.PowMaxBits = 4, 4
+	cfg.MinFreeMB = 0
+	cfg.MaxConnsPerIP = 100
+	h, err := NewHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kai := dial(t, h, "Kai")
+	mo := dial(t, h, "Mo")
+	far := dial(t, h, "Far")
+	h.mu.Lock()
+	for _, id := range []int{kai.id, mo.id, far.id} {
+		pl := h.players[id]
+		pl.chatBucket, pl.miscBucket, pl.travelBucket, pl.buildBucket = NewBucket(100, 100), NewBucket(100, 100), NewBucket(100, 100), NewBucket(100, 100)
+	}
+	h.mu.Unlock()
+	for _, c := range []*tc{kai, mo} {
+		c.send(M{"t": "state", "c": []int{0, 0}, "p": []float64{16, 2, 16}, "yaw": 0, "anim": 0})
+		c.send(M{"t": "chunks", "c": [][]int{{0, 0}}})
+	}
+	far.send(M{"t": "state", "c": []int{5, 0}, "p": []float64{16, 2, 16}, "yaw": 0, "anim": 0})
+	time.Sleep(150 * time.Millisecond)
+
+	// hearts: not your own, once each (again takes it back), the showcase
+	kai.send(M{"t": "chat", "text": "/claim"})
+	kai.wantChat("Claimed chunk")
+	kai.send(M{"t": "chat", "text": "/plot set name Sunset Villa"})
+	kai.send(M{"t": "chat", "text": "/heart"})
+	kai.wantChat("your own plot")
+	mo.send(M{"t": "chat", "text": "/showcase"})
+	mo.wantChat("No builds have hearts yet")
+	mo.send(M{"t": "chat", "text": "/heart"})
+	mo.wantChat("You gave Sunset Villa a heart. It has 1 now")
+	kai.wantChat("gave Sunset Villa a heart (1 now)")
+	mo.send(M{"t": "chat", "text": "/showcase"})
+	mo.wantChat("#1 Sunset Villa by Kai#")
+	mo.send(M{"t": "chat", "text": "/heart"})
+	mo.wantChat("took back your heart")
+	mo.send(M{"t": "chat", "text": "/heart"})
+	mo.wantChat("It has 1 now")
+	far.send(M{"t": "chat", "text": "/showcase go 1"})
+	tp := far.want("teleport", func(m M) bool { return m["t"] == "teleport" })
+	if c := tp["c"].([]any); c[0] != float64(0) || c[1] != float64(0) {
+		t.Fatalf("showcase took us to %v", tp)
+	}
+	far.wantChat("Welcome to Sunset Villa")
+	h.mu.Lock()
+	h.players[far.id].chunk = [2]int64{5, 0} // back out of earshot
+	h.mu.Unlock()
+
+	// pets: only critters you've found, and only ones that walk or fly
+	mo.send(M{"t": "chat", "text": "/pet parrot"})
+	mo.wantChat("haven't found a Parrot")
+	h.mu.Lock()
+	acct := h.rec.Accounts[h.players[mo.id].fp]
+	acct.Seen = map[string]int64{"parrot": 1, "clownfish": 1}
+	h.mu.Unlock()
+	mo.send(M{"t": "chat", "text": "/pet clownfish"})
+	mo.wantChat("Pets can be birds")
+	mo.send(M{"t": "chat", "text": "/pet parrot"})
+	pm := kai.want("pet", func(m M) bool { return m["t"] == "pet" })
+	if pm["sp"] != "parrot" || pm["id"] != float64(mo.id) {
+		t.Fatalf("pet: %v", pm)
+	}
+	h.mu.Lock()
+	if acct.Pet != "parrot" {
+		t.Fatal("pet not kept")
+	}
+	h.mu.Unlock()
+
+	// instruments: notes reach players nearby, not far away; not from plain pieces
+	kai.send(M{"t": "build", "c": []int{0, 0}, "p": []float64{17, 2, 16}, "k": kindSteelDrum, "r": 0, "col": 0, "n": 7})
+	dp := kai.want("drum", func(m M) bool { return m["t"] == "piece" && m["n"] == float64(7) })
+	did := dp["piece"].(map[string]any)["id"].(float64)
+	kai.send(M{"t": "note", "c": []int{0, 0}, "id": did, "n": 3})
+	nm := mo.want("note", func(m M) bool { return m["t"] == "note" })
+	if nm["n"] != float64(3) || nm["by"] != float64(kai.id) {
+		t.Fatalf("note: %v", nm)
+	}
+	kai.send(M{"t": "note", "c": []int{0, 0}, "id": did, "n": 9}) // out of range: dropped
+
+	// voice: nearby only, and a server switch
+	frame := base64.StdEncoding.EncodeToString(make([]byte, 600))
+	kai.send(M{"t": "voice", "d": frame})
+	vm := mo.want("voice", func(m M) bool { return m["t"] == "voice" })
+	if vm["id"] != float64(kai.id) || vm["d"] != frame {
+		t.Fatalf("voice: %v", vm)
+	}
+	h.mu.Lock()
+	h.cfg.Voice = false
+	h.mu.Unlock()
+	kai.send(M{"t": "voice", "d": frame})
+	kai.send(M{"t": "chat", "text": "/pet off"})
+	mo.want("pet off", func(m M) bool {
+		if m["t"] == "voice" {
+			t.Fatalf("voice got through with voice switched off")
+		}
+		return m["t"] == "pet" && m["sp"] == ""
+	})
+	for {
+		select {
+		case m := <-far.msgs:
+			if m["t"] == "note" || m["t"] == "voice" {
+				t.Fatalf("far away player got %v", m)
+			}
+		default:
+			return
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Building rules
@@ -160,7 +161,17 @@ func (h *Hub) buildOne(p *Player, r BuildReq, checkReach bool) string {
 			text = string([]rune(text)[:60])
 		}
 	}
+	if r.Kind == kindPortal {
+		addr, why := h.checkPortal(text)
+		if why != "" {
+			return why
+		}
+		text = addr
+	}
 	piece := Piece{K: r.Kind, P: [3]float32{float32(x), float32(y), float32(z)}, R: r.Rot, C: r.Color, O: p.short, T: text}
+	if isGarden(r.Kind) {
+		piece.A = time.Now().Unix()
+	}
 	piece, err := h.store.AddPiece(c[0], c[1], piece)
 	if err != nil {
 		return err.Error()
@@ -222,6 +233,9 @@ func (h *Hub) onUnbuild(p *Player, in *In) {
 		return
 	}
 	h.histRemove(p, c, removed)
+	if removed.K == kindGuestbook {
+		h.dropGuestbook(c, removed.ID)
+	}
 	if fp, ok := h.rec.byShort[removed.O]; ok {
 		if a := h.rec.Accounts[fp]; a != nil && a.Pieces > 0 {
 			a.Pieces--
