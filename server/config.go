@@ -80,7 +80,10 @@ type Config struct {
 	// One full day/night cycle, in real minutes. Everyone on the server
 	// shares the same clock, so sunsets happen together.
 	DayLengthMin float64 `json:"day_length_min"`
-	Critters     bool    `json:"critters"` // birds, fish, shells and flowers for the collection journal
+	Critters     bool    `json:"critters"`      // birds, fish, shells and flowers for the collection journal
+	GardenHours  float64 `json:"garden_hours"`  // real hours a planted garden piece takes to grow fully
+	AllowPortals bool    `json:"allow_portals"` // portal pieces that link to other servers
+	Voice        bool    `json:"voice"`         // proximity voice chat
 
 	// Plots: players can claim chunks so only they and friends they trust
 	// can build there. 0 = unlimited.
@@ -89,6 +92,7 @@ type Config struct {
 	MaxSpotsPerPlayer     int `json:"max_spots_per_player"`
 	MaxLandmarksPerPlayer int `json:"max_landmarks_per_player"`
 	MaxPhotosPerPlayer    int `json:"max_photos_per_player"`
+	MaxEventsPerPlayer    int `json:"max_events_per_player"`
 
 	// Automatic backups of the data folder (0 = off). Backups live outside
 	// data_dir, so they don't count against the world's storage limit.
@@ -130,6 +134,10 @@ func DefaultConfig() Config {
 		MaxSpotsPerPlayer:     10,
 		MaxLandmarksPerPlayer: 3,
 		MaxPhotosPerPlayer:    30,
+		MaxEventsPerPlayer:    2,
+		GardenHours:           24,
+		AllowPortals:          true,
+		Voice:                 true,
 		BackupIntervalMin:     60,
 		BackupKeep:            6,
 		BackupDir:             "backups",
@@ -145,10 +153,10 @@ func DefaultConfig() Config {
 			ViewRadius:        5,
 			SayRadius:         48,
 			MaxSpeed:          28,
-			PieceTypes:        51,
+			PieceTypes:        64,
 			Colors:            16,
 			RotSteps:          24,
-			TextPieces:        []int{45, 46},
+			TextPieces:        []int{45, 46, 56},
 			TerrainReach:      30,
 			BrushMax:          16,
 			TerrainMinCM:      -4000,

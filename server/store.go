@@ -29,6 +29,8 @@ type Piece struct {
 	O  string     `json:"o"`            // owner fingerprint prefix
 	T  string     `json:"tx,omitempty"` // sign text
 	S  int        `json:"s,omitempty"`  // state of interactive pieces (door open, lamp off, jukebox tune)
+	A  int64      `json:"a,omitempty"`  // garden pieces: unix time it counts as planted (watering moves it earlier)
+	W  int64      `json:"w,omitempty"`  // garden pieces: unix time it was last watered
 }
 
 type ChunkData struct {

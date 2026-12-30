@@ -500,6 +500,34 @@ func on_pstate(msg: Dictionary) -> void:
 		chunks[c].set_piece_state(id, s)
 
 
+## A garden piece was watered ("grow"): it counts as planted earlier.
+func on_grow(msg: Dictionary) -> void:
+	Garden.sync(float(msg.get("now", 0)))
+	var cc: Array = msg["c"]
+	var c := Vector2i(int(cc[0]), int(cc[1]))
+	var id := int(msg["id"])
+	var a := float(msg.get("a", 0))
+	for p in pieces.get(c, []):
+		if int(p["id"]) == id:
+			p["a"] = a
+	if chunks.has(c):
+		chunks[c].set_planted(id, a)
+
+
+var _grow_t := 0.0
+
+## Every so often, garden pieces that have reached a new stage are redrawn.
+func _check_gardens(delta: float) -> void:
+	_grow_t -= delta
+	if _grow_t > 0.0:
+		return
+	_grow_t = 20.0
+	for n in get_tree().get_nodes_in_group("garden"):
+		var body := n as Node3D
+		if body and body.is_inside_tree() and body.has_meta("kind"):
+			Pieces.update_growth(body, int(body.get_meta("kind")), int(body.get_meta("col")))
+
+
 func on_repaint(msg: Dictionary) -> void:
 	if msg.get("c") is Array and (msg["c"] as Array).size() == 2:
 		changed.emit(Vector2i(int(msg["c"][0]), int(msg["c"][1])))
@@ -578,3 +606,7 @@ func landmark_near(scene_pos: Vector3, radius: float) -> Dictionary:
 			if Vector2(lp.x - scene_pos.x, lp.z - scene_pos.z).length() < radius:
 				return lm
 	return {}
+
+
+func _process(delta: float) -> void:
+	_check_gardens(delta)

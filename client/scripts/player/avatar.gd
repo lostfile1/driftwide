@@ -16,11 +16,13 @@ extends Node3D
 ## Fishing: the rod goes in the right hand (a bone named like hand_r,
 ## RightHand or hand.R), or where the hands would be if there's no such bone.
 
-enum Anim { IDLE, WALK, RUN, SWIM, JUMP, WAVE, DANCE, SIT, FLY, TREAD, FISH }
-const ANIM_NAMES := ["idle", "walk", "run", "swim", "jump", "wave", "dance", "sit", "fly", "tread", "fish"]
+enum Anim { IDLE, WALK, RUN, SWIM, JUMP, WAVE, DANCE, SIT, FLY, TREAD, FISH, GLIDE, ZIP, PLAY }
+const ANIM_NAMES := ["idle", "walk", "run", "swim", "jump", "wave", "dance", "sit", "fly", "tread", "fish", "glide", "zip", "play"]
 ## if a custom model lacks an animation, try these instead
 const ANIM_FALLBACK := {"tread": ["swim", "idle"], "fly": ["jump", "idle"], "run": ["walk"], "swim": ["idle"],
-	"idle": ["stand", "breath", "rest", "survey", "wait"], "fish": ["idle", "stand"]}
+	"idle": ["stand", "breath", "rest", "survey", "wait"], "fish": ["idle", "stand"],
+	"glide": ["fly", "jump", "idle"], "zip": ["hang", "climb", "jump", "idle"],
+	"play": ["drum", "guitar", "instrument", "idle"]}
 
 enum Face { NORMAL, HAPPY, ANGRY, SURPRISED }
 const FACE_KEYS := ["happy", "angry", "surprised", "blink"]
@@ -50,6 +52,10 @@ var _rod: MeshInstance3D
 var _line: MeshInstance3D
 var _bobber: MeshInstance3D
 var _glow: CPUParticles3D       # night: the sea sparkles where you swim
+var _wing: MeshInstance3D       # the glider, shown while gliding
+var _handle: MeshInstance3D     # the zipline trolley, shown while riding one
+var _strike := 0.0              # playing an instrument: a note was just played (1 -> 0)
+var _strike_side := 1.0
 var _custom: Node3D
 var _player: AnimationPlayer
 var _parts := {}   # fallback rig pivots
@@ -176,12 +182,14 @@ func _clear() -> void:
 	_skeleton = null
 	_hand_bone = -1
 	_rod = null
-	for n in [_line, _bobber, _glow]:
+	for n in [_line, _bobber, _glow, _wing, _handle]:
 		if n != null and is_instance_valid(n):
 			(n as Node).queue_free()
 	_line = null
 	_bobber = null
 	_glow = null
+	_wing = null
+	_handle = null
 
 
 ## Load a binary glTF. Returns "" on success or an error message.
@@ -381,6 +389,44 @@ func _target_pose() -> Dictionary:
 			p["lr_x"] = -0.3 - sin(_t * 2.0) * 0.06
 			p["kn_l"] = -0.35
 			p["kn_r"] = -0.2
+		Anim.GLIDE:
+			# hanging under the glider: leaning forward, hands up on the bar
+			p["hip_x"] = -0.75
+			p["hip_y"] = 0.95 + sin(_t * 1.6) * 0.04
+			p["al_x"] = 2.5
+			p["ar_x"] = 2.5
+			p["al_z"] = -0.25
+			p["ar_z"] = 0.25
+			p["el_l"] = 0.15
+			p["el_r"] = 0.15
+			p["ll_x"] = -0.2 + sin(_t * 1.6) * 0.05
+			p["lr_x"] = -0.3 - sin(_t * 1.6) * 0.05
+			p["kn_l"] = -0.25
+			p["kn_r"] = -0.15
+		Anim.PLAY:
+			# at an instrument: hands forward and down, a hand dips on each note
+			var bob := sin(_t * 3.0) * 0.04
+			p["al_x"] = 0.9 + bob
+			p["ar_x"] = 0.9 - bob
+			p["el_l"] = 0.9
+			p["el_r"] = 0.9
+			p["torso_x"] = 0.12
+			if _strike_side > 0.0:
+				p["ar_x"] = 0.9 - _strike * 0.5
+			else:
+				p["al_x"] = 0.9 - _strike * 0.5
+		Anim.ZIP:
+			# both hands up on the handle, legs dangling and swinging a little
+			var sw := sin(_t * 2.4)
+			p["al_z"] = -2.75
+			p["ar_z"] = 2.75
+			p["el_l"] = 0.1
+			p["el_r"] = 0.1
+			p["torso_z"] = sw * 0.06
+			p["ll_x"] = 0.35 + sw * 0.2
+			p["lr_x"] = 0.2 - sw * 0.2
+			p["kn_l"] = -0.4
+			p["kn_r"] = -0.3
 		Anim.JUMP:
 			# arms flung up and out, one knee tucked
 			p["al_z"] = -2.2
@@ -435,9 +481,11 @@ func _target_pose() -> Dictionary:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_strike = maxf(0.0, _strike - delta * 6.0)
 	_update_face(delta)
 	_update_fishing()
 	_update_sea_glow()
+	_update_gear()
 	if _custom != null:
 		if _player == null:
 			# no animations in the model: lean it for swimming/flying and bob a little
@@ -445,7 +493,7 @@ func _process(delta: float) -> void:
 			var bob := 0.0
 			match anim:
 				Anim.SWIM: tilt = -1.3
-				Anim.FLY: tilt = -0.35
+				Anim.FLY, Anim.GLIDE: tilt = -0.35
 				Anim.WALK, Anim.RUN: bob = absf(sin(_t * (12.0 if anim == Anim.RUN else 8.0))) * 0.06
 				Anim.DANCE: bob = absf(sin(_t * 6.0)) * 0.15
 				Anim.TREAD: bob = sin(_t * 2.2) * 0.05
@@ -673,7 +721,93 @@ func _update_sea_glow() -> void:
 		holder.add_child(_glow)
 	# stays at the surface around you; brighter the darker it is
 	var at := global_position
-	_glow.global_position = Vector3(at.x, TerrainGen.SEA + 0.04, at.z)
+	# a swimmer floats with their feet about 0.85 m under the surface (sea or pool)
+	_glow.global_position = Vector3(at.x, at.y + 0.88, at.z)
 	var m2 := (_glow.mesh as QuadMesh).material as StandardMaterial3D
 	m2.albedo_color = Color(0.35, 1.0, 0.9, clampf((NightLife.night - 0.3) * 2.0, 0.0, 1.0))
 	_glow.emitting = true
+
+
+# ------------------------------------------------------------ glider and zipline
+
+## The glider wing and zipline handle. They hang off the avatar's parent (not
+## the avatar), so your own show in first person too, and follow its turn.
+func _update_gear() -> void:
+	var want_wing := anim == Anim.GLIDE
+	var want_handle := anim == Anim.ZIP
+	if want_wing and _wing == null:
+		_wing = _make_wing()
+	if want_handle and _handle == null:
+		_handle = _make_handle()
+	for pair in [[_wing, want_wing], [_handle, want_handle]]:
+		var n = pair[0]
+		if n == null or not is_instance_valid(n):
+			continue
+		var mi := n as MeshInstance3D
+		mi.visible = bool(pair[1])
+		if mi.visible:
+			if mi.get_parent() == null:
+				var holder: Node = get_parent() if get_parent() != null else self
+				holder.add_child(mi)
+			mi.transform = transform if get_parent() != null else Transform3D.IDENTITY
+
+
+static func _gear_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
+	return m
+
+
+func _make_wing() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sail_a := Color(0.95, 0.45, 0.38)
+	var sail_b := Color(0.98, 0.95, 0.86)
+	var nose := Vector3(0, 2.55, -1.35)
+	var tail := Vector3(0, 2.7, 0.75)
+	var steps := 6
+	for side in [-1.0, 1.0]:
+		var tip := Vector3(2.5 * side, 2.3, 0.95)
+		for i in steps:
+			# striped panels from the keel out to the wingtip
+			var a := nose.lerp(tip, float(i) / steps)
+			var b := nose.lerp(tip, float(i + 1) / steps)
+			var c := tail.lerp(tip, float(i) / steps)
+			var d := tail.lerp(tip, float(i + 1) / steps)
+			var col := sail_a if i % 2 == 0 else sail_b
+			PropMeshes.tri(st, a, b, d, col)
+			PropMeshes.tri(st, a, d, c, col * 0.95)
+	var bar := Color(0.25, 0.25, 0.28)
+	PropMeshes.prism(st, nose, tail, 0.025, 0.025, 4, bar, bar)                                   # keel
+	PropMeshes.prism(st, Vector3(-0.45, 1.95, -0.25), Vector3(0.45, 1.95, -0.25), 0.02, 0.02, 4, bar, bar)  # control bar
+	PropMeshes.prism(st, Vector3(-0.45, 1.95, -0.25), Vector3(0, 2.62, -0.2), 0.015, 0.015, 4, bar, bar)
+	PropMeshes.prism(st, Vector3(0.45, 1.95, -0.25), Vector3(0, 2.62, -0.2), 0.015, 0.015, 4, bar, bar)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _gear_material()
+	mi.name = "Glider"
+	return mi
+
+
+func _make_handle() -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var metal := Color(0.35, 0.35, 0.38)
+	var grip := Color(0.95, 0.75, 0.25)
+	PropMeshes.prism(st, Vector3(-0.32, 2.12, 0), Vector3(0.32, 2.12, 0), 0.03, 0.03, 6, grip, grip)
+	PropMeshes.prism(st, Vector3(-0.3, 2.12, 0), Vector3(0, 2.42, 0), 0.015, 0.015, 4, metal, metal)
+	PropMeshes.prism(st, Vector3(0.3, 2.12, 0), Vector3(0, 2.42, 0), 0.015, 0.015, 4, metal, metal)
+	Pieces.box(st, Vector3(-0.08, 2.4, -0.12), Vector3(0.08, 2.52, 0.12), metal)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _gear_material()
+	mi.name = "ZipHandle"
+	return mi
+
+
+## A note was played: one hand dips (alternating), for the islander.
+func strike() -> void:
+	_strike = 1.0
+	_strike_side = -_strike_side

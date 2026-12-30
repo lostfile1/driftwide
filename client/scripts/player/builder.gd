@@ -284,7 +284,7 @@ func _can_place_at(pos: Vector3) -> bool:
 
 func _refresh_ghost() -> void:
 	if _ghost:
-		_ghost.mesh = Pieces.mesh(kind, color)
+		_ghost.mesh = Pieces.preview_mesh(kind, color)
 
 
 # ------------------------------------------------------------ actions
@@ -312,7 +312,7 @@ func _primary() -> void:
 			if not _ghost_ok:
 				return
 			if Pieces.TEXT_KINDS.has(kind):
-				ask_text.emit("Sign text")
+				ask_text.emit("Server address for the portal (like example.com:7777)" if kind == Pieces.PORTAL else "Sign text")
 				return
 			_place("")
 		Tool.PAINT:
@@ -447,7 +447,7 @@ func _rebuild_paste_ghost() -> void:
 	world.add_child(_ghost_group)
 	for e in clipboard:
 		var mi := MeshInstance3D.new()
-		mi.mesh = Pieces.mesh(int(e["k"]), int(e["col"]))
+		mi.mesh = Pieces.preview_mesh(int(e["k"]), int(e["col"]))
 		mi.material_override = PS2Mat.ghost
 		mi.position = _turned(e["o"])
 		mi.rotation.y = Pieces.rot_to_yaw((int(e["r"]) + paste_turns * 6) % Pieces.STEPS)
@@ -537,6 +537,26 @@ func blueprint_command(args: PackedStringArray) -> void:
 				if fn.ends_with(".json"):
 					names.append(fn.get_basename())
 			say.emit("Blueprints: " + (", ".join(names) if not names.is_empty() else "none yet"))
+		"send", "give":
+			# /bp send NAME PLAYER: the last word is who it's for
+			if args.size() < 3:
+				say.emit("Usage: /bp send NAME PLAYER (they need to be online).")
+				return
+			var who: String = args[args.size() - 1]
+			var nm := "_".join(args.slice(1, args.size() - 1)).validate_filename().strip_edges()
+			var path := "%s/%s.json" % [BP_DIR, nm]
+			if nm == "" or not FileAccess.file_exists(path):
+				say.emit("No blueprint called '%s'. Try /bp list." % nm)
+				return
+			var data := FileAccess.get_file_as_string(path)
+			if data.length() > 256 * 1024:
+				say.emit("That blueprint is too big to send (over 256 KB). Share the file instead: /bp folder.")
+				return
+			net.send({"t": "bp_send", "to": who, "name": nm, "data": data})
+		"folder":
+			DirAccess.make_dir_recursive_absolute(BP_DIR)
+			OS.shell_open(ProjectSettings.globalize_path(BP_DIR))
+			say.emit("Opened your blueprints folder.")
 		"delete":
 			var path := "%s/%s.json" % [BP_DIR, bp_name]
 			if bp_name != "" and FileAccess.file_exists(path):
@@ -545,4 +565,38 @@ func blueprint_command(args: PackedStringArray) -> void:
 			else:
 				say.emit("No blueprint called '%s'." % bp_name)
 		_:
-			say.emit("Blueprints: /bp save NAME, /bp load NAME, /bp list, /bp delete NAME. Files live in your Driftwide user folder, so you can share them with friends.")
+			say.emit("Blueprints: /bp save NAME, /bp load NAME, /bp list, /bp delete NAME, /bp send NAME PLAYER, /bp folder. Files live in your Driftwide user folder, so you can share them with friends.")
+
+
+## Someone sent you a blueprint: check it piece by piece and save it to your
+## blueprints folder (under a new name if you already have one called that).
+func receive_blueprint(msg: Dictionary) -> void:
+	var from := str(msg.get("from", "someone"))
+	var nm := str(msg.get("name", "")).validate_filename().strip_edges().left(40)
+	if nm == "":
+		nm = "gift"
+	var data = JSON.parse_string(str(msg.get("data", "")))
+	if not (data is Dictionary) or not (data.get("pieces") is Array):
+		say.emit("%s sent a blueprint, but it was damaged." % from)
+		return
+	var list: Array = []
+	for e in data["pieces"]:
+		if e is Dictionary and e.get("o") is Array and (e["o"] as Array).size() == 3:
+			var o: Array = e["o"]
+			var off := [clampf(float(o[0]), -512.0, 512.0), clampf(float(o[1]), -512.0, 512.0), clampf(float(o[2]), -512.0, 512.0)]
+			list.append({"k": clampi(int(e.get("k", 0)), 0, Pieces.count() - 1), "r": posmod(int(e.get("r", 0)), Pieces.STEPS),
+				"col": clampi(int(e.get("col", 0)), 0, Pieces.COLORS.size() - 1), "tx": str(e.get("tx", "")).left(60), "o": off})
+		if list.size() >= MAX_CLIPBOARD:
+			break
+	DirAccess.make_dir_recursive_absolute(BP_DIR)
+	var save_as := nm
+	var n := 2
+	while FileAccess.file_exists("%s/%s.json" % [BP_DIR, save_as]):
+		save_as = "%s_%d" % [nm, n]
+		n += 1
+	var f := FileAccess.open("%s/%s.json" % [BP_DIR, save_as], FileAccess.WRITE)
+	if f == null:
+		say.emit("%s sent you a blueprint, but it couldn't be saved." % from)
+		return
+	f.store_string(JSON.stringify({"version": 1, "pieces": list, "from": from}))
+	say.emit("%s sent you a blueprint: '%s' (%d pieces). /bp load %s to use it." % [from, save_as, list.size(), save_as])

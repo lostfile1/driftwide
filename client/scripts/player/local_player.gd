@@ -23,6 +23,7 @@ var net: NetClient
 var avatar: Avatar
 var input_enabled := true
 var swimming := false
+var swim_line := SWIM_LINE     # this frame's: the sea's, or higher in a pool (water pieces)
 var flying := false
 var allow_flight := true
 var mouse_sens := 0.004
@@ -53,6 +54,18 @@ var _move_x := 0.0             # sideways input, for the flight tilt
 var seat: Node3D = null        # the piece you're sitting on (bench, chair, hammock...)
 var seat_offset := Vector3.ZERO  # where on it, in the piece's own space
 const SIT_DROP := 0.42         # body origin sits this far below the seat surface
+
+# Gliding: hold jump while falling (with some air under you) to open the glider
+const GLIDE := 10.0            # forward speed (m/s); stays under the server's walking limit
+const GLIDE_FAST := 12.5
+const GLIDE_SINK := 2.0        # metres per second it sinks
+var gliding := false
+var music_mode := false        # at an instrument: number keys play notes, not emotes or faces
+
+# Ziplines: press F at a Zipline Post to ride to its partner post
+const ZIP_HANG := 2.05         # feet hang this far below the cable
+var zipping := false
+var _zip := {}                 # a, b (cable ends, scene space), sag, len, t
 
 
 func _ready() -> void:
@@ -105,6 +118,8 @@ func handle_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("camera_toggle"):
 		first_person = not first_person
 		avatar.visible = not first_person
+	elif music_mode and event is InputEventKey:
+		pass   # the instrument has the number keys (see Instruments)
 	elif event.is_action_pressed("emote_wave"):
 		emote = Avatar.Anim.WAVE
 	elif event.is_action_pressed("emote_dance"):
@@ -211,6 +226,8 @@ func teleport(c: Vector2i, p: Vector3) -> void:
 	stamina = 1.0
 	_blackout_sent = false
 	seat = null
+	zipping = false
+	gliding = false
 
 
 ## Sit down on a seat piece (press F next to it). Moving or jumping stands up.
@@ -244,6 +261,10 @@ func _physics_process(delta: float) -> void:
 		in_uncharted = unc
 		entered_uncharted.emit(unc)
 
+	if zipping:
+		_ride_zip(delta)
+		return
+
 	if seat != null:
 		if not is_instance_valid(seat) or not seat.is_inside_tree():
 			seat = null   # the seat was removed under you
@@ -262,10 +283,13 @@ func _physics_process(delta: float) -> void:
 
 	# Swimming uses hysteresis: buoyancy holds you just above SWIM_LINE, so a
 	# plain "below the line?" test flipped every few frames (the old jitter).
-	if position.y < SWIM_LINE:
+	var pool := _pool_surface()
+	swim_line = maxf(SWIM_LINE, pool - 1.0)
+	if position.y < swim_line:
 		swimming = true
 		flying = false
-	elif position.y > SWIM_LINE + SWIM_EXIT or (is_on_floor() and position.y > SWIM_LINE - 0.4):
+		gliding = false
+	elif position.y > swim_line + SWIM_EXIT or (is_on_floor() and position.y > swim_line - 0.4):
 		swimming = false
 
 	# Double-tap jump toggles flight (if this server allows it)
@@ -279,6 +303,7 @@ func _physics_process(delta: float) -> void:
 			_last_jump = now
 	if not allow_flight:
 		flying = false
+	_update_glide()
 
 	var dir := Vector3.ZERO
 	_move_x = 0.0
@@ -295,9 +320,30 @@ func _physics_process(delta: float) -> void:
 	if flying:
 		speed = FLY_FAST if running else FLY
 
-	velocity.x = lerpf(velocity.x, dir.x * speed, clampf(delta * 10.0, 0.0, 1.0))
-	velocity.z = lerpf(velocity.z, dir.z * speed, clampf(delta * 10.0, 0.0, 1.0))
-	if flying:
+	if gliding:
+		# always flying forward where you look; W speeds up, S flares, Ctrl dives
+		var fwd := -cam_yaw.global_basis.z
+		fwd.y = 0
+		fwd = fwd.normalized()
+		var side := cam_yaw.global_basis.x
+		side.y = 0
+		var iv2 := Input.get_vector("move_left", "move_right", "move_forward", "move_back") if input_enabled else Vector2.ZERO
+		var gs := GLIDE - iv2.y * 2.5
+		var sink := GLIDE_SINK + maxf(0.0, iv2.y) * 1.2
+		if input_enabled and Input.is_action_pressed("dive"):
+			gs = GLIDE_FAST
+			sink = 5.5
+		var want := fwd * minf(gs, GLIDE_FAST) + side.normalized() * iv2.x * 2.5
+		velocity.x = lerpf(velocity.x, want.x, clampf(delta * 2.5, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, want.z, clampf(delta * 2.5, 0.0, 1.0))
+		velocity.y = lerpf(velocity.y, -sink, clampf(delta * 3.0, 0.0, 1.0))
+		dir = Vector3(velocity.x, 0, velocity.z).normalized()
+	else:
+		velocity.x = lerpf(velocity.x, dir.x * speed, clampf(delta * 10.0, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, dir.z * speed, clampf(delta * 10.0, 0.0, 1.0))
+	if gliding:
+		pass
+	elif flying:
 		var vy := 0.0
 		if input_enabled and Input.is_action_pressed("jump"):
 			vy = speed * 0.7
@@ -305,7 +351,7 @@ func _physics_process(delta: float) -> void:
 			vy = -speed * 0.7
 		velocity.y = lerpf(velocity.y, vy, clampf(delta * 8.0, 0.0, 1.0))
 	elif swimming:
-		var want_y := (SWIM_LINE + 0.15 - position.y) * 3.0
+		var want_y := (swim_line + 0.15 - position.y) * 3.0
 		if input_enabled and Input.is_action_pressed("jump"):
 			want_y = 3.0
 		elif input_enabled and Input.is_action_pressed("dive"):
@@ -338,7 +384,11 @@ func _physics_process(delta: float) -> void:
 	else:
 		stamina = minf(1.0, stamina + delta / 8.0)
 
-	if flying:
+	if gliding:
+		anim = Avatar.Anim.GLIDE
+	elif music_mode:
+		anim = Avatar.Anim.PLAY
+	elif flying:
 		anim = Avatar.Anim.FLY
 	elif swimming:
 		anim = Avatar.Anim.SWIM if dir.length() > 0.1 else Avatar.Anim.TREAD
@@ -380,3 +430,114 @@ func _send_state(delta: float) -> void:
 		var lp: Vector3 = cl[1]
 		net.send({"t": "state", "c": [here.x, here.y], "p": [snappedf(lp.x, 0.01), snappedf(lp.y, 0.01), snappedf(lp.z, 0.01)],
 			"yaw": snappedf(avatar.rotation.y, 0.01), "anim": int(anim), "face": avatar.face})
+
+
+# ------------------------------------------------------------ gliding
+
+## Hold jump while falling, with a few metres of air under you, to open the
+## glider; let go (or land, or hit water) to fold it.
+func _update_glide() -> void:
+	if flying or swimming or seat != null or is_on_floor():
+		gliding = false
+		return
+	var held := input_enabled and Input.is_action_pressed("jump")
+	if gliding:
+		if not held:
+			gliding = false
+		return
+	if input_enabled and Input.is_action_just_pressed("jump") and velocity.y < -1.0 and _air_below() > 2.5:
+		gliding = true
+		Sfx.play("snap", -10.0, 0.6)
+
+
+## How far it is to whatever's under you (up to 6 m).
+func _air_below() -> float:
+	var space := get_world_3d().direct_space_state
+	var from := global_position + Vector3(0, 0.2, 0)
+	var q := PhysicsRayQueryParameters3D.create(from, from + Vector3(0, -6.2, 0), 1)
+	q.exclude = [get_rid()]
+	var hit := space.intersect_ray(q)
+	var cl := current_chunk()
+	var lp: Vector3 = cl[1]
+	var ground := world.ground_height(cl[0], lp.x, lp.z)
+	var d := 6.0
+	if not hit.is_empty():
+		d = from.y - (hit["position"] as Vector3).y
+	d = minf(d, global_position.y - maxf(ground, TerrainGen.SEA))
+	return d
+
+
+# ------------------------------------------------------------ ziplines
+
+## Hook onto a cable from `a` to `b` (scene space, the cable's ends) with
+## `sag` metres of droop in the middle.
+func start_zip(a: Vector3, b: Vector3, sag: float) -> void:
+	var length := a.distance_to(b)
+	if length < 2.0:
+		return
+	seat = null
+	flying = false
+	gliding = false
+	emote = -1
+	zipping = true
+	_zip = {"a": a, "b": b, "sag": sag, "len": length, "t": 0.0}
+	Sfx.play("snap", -6.0, 0.7)
+
+
+func zip_point(t: float) -> Vector3:
+	var a: Vector3 = _zip["a"]
+	var b: Vector3 = _zip["b"]
+	return a.lerp(b, t) + Vector3(0, -float(_zip["sag"]) * 4.0 * t * (1.0 - t), 0)
+
+
+func _ride_zip(delta: float) -> void:
+	var a: Vector3 = _zip["a"]
+	var b: Vector3 = _zip["b"]
+	var length := float(_zip["len"])
+	# faster downhill, never stalls uphill; stays under the server's limit
+	var speed := clampf(7.0 + (a.y - b.y) / length * 18.0, 4.0, 12.0)
+	var t := float(_zip["t"])
+	var before := zip_point(t)
+	t = minf(1.0, t + speed * delta / length)
+	_zip["t"] = t
+	var at := zip_point(t)
+	var step := at - before
+	global_position = at - Vector3(0, ZIP_HANG, 0)
+	velocity = step / maxf(delta, 0.001)
+	var flat := Vector3(step.x, 0, step.z)
+	if flat.length() > 0.001:
+		avatar.rotation.y = atan2(-flat.x, -flat.z)
+	Sfx.wind(clampf(speed / 14.0, 0.0, 1.0))
+	anim = Avatar.Anim.ZIP
+	avatar.set_anim(anim)
+	_update_face(delta)
+	_send_state(delta)
+	var let_go := input_enabled and Input.is_action_just_pressed("jump")
+	if t >= 1.0 or let_go:
+		zipping = false
+		Sfx.wind(0.0)
+		if t >= 1.0:
+			# step off just before the far post
+			var back := (a - b)
+			back.y = 0
+			global_position += back.normalized() * 0.9
+			velocity = Vector3.ZERO
+		_last_jump = -10.0   # letting go isn't half of a double-tap
+
+
+## The surface of any water pieces you're in (stacked ones count as one
+## pool), or -INF when there are none.
+func _pool_surface() -> float:
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsPointQueryParameters3D.new()
+	q.collide_with_areas = true
+	q.collide_with_bodies = false
+	q.collision_mask = Pieces.WATER_LAYER
+	var top := -INF
+	for up in [0.3, 1.3, 2.3]:
+		q.position = global_position + Vector3(0, float(up), 0)
+		for hit in space.intersect_point(q, 4):
+			var area := hit["collider"] as Area3D
+			if area:
+				top = maxf(top, area.global_position.y + float(area.get_meta("top", 0.0)))
+	return top

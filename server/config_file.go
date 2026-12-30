@@ -38,7 +38,8 @@ type fileWorld struct {
 	MinFreeMB       int64    `json:"min_free_mb"`
 	MaxRadiusChunks int64    `json:"max_radius_chunks"`
 	DayLengthMin    float64  `json:"day_length_min"`
-	Critters        bool     `json:"critters"` // birds, fish, shells, flowers to collect (can change any time)
+	Critters        bool     `json:"critters"`     // birds, fish, shells, flowers to collect (can change any time)
+	GardenHours     float64  `json:"garden_hours"` // real hours for planted saplings, seeds and veggies to grow fully
 	Generation      WorldGen `json:"generation"`
 }
 
@@ -50,6 +51,9 @@ type filePlayers struct {
 	MaxSpots       int     `json:"max_spots"`
 	MaxLandmarks   int     `json:"max_landmarks"` // hidden landmarks each player can make (0 = none)
 	MaxPhotos      int     `json:"max_photos"`    // photos each player can keep for postcards and frames (0 = none)
+	MaxEvents      int     `json:"max_events"`    // upcoming events each player can post at once (0 = none)
+	AllowPortals   bool    `json:"allow_portals"` // portal pieces that send players to other servers
+	Voice          bool    `json:"voice"`         // proximity voice chat (push to talk; uses more bandwidth)
 	ChatRadius     float64 `json:"chat_radius"`
 }
 
@@ -111,9 +115,9 @@ func toFile(c Config) fileConfig {
 		Server: fileServer{Name: c.ServerName, MOTD: c.MOTD, Listen: c.Listen, PublicAddress: c.PublicAddress,
 			LANDiscovery: c.LANDiscovery, MaxPlayers: c.MaxPlayers},
 		World: fileWorld{Seed: c.Seed, MaxStorageMB: c.MaxStorageMB, MinFreeMB: c.MinFreeMB,
-			MaxRadiusChunks: c.MaxRadiusChunks, DayLengthMin: c.DayLengthMin, Critters: c.Critters, Generation: c.WorldGen},
+			MaxRadiusChunks: c.MaxRadiusChunks, DayLengthMin: c.DayLengthMin, Critters: c.Critters, GardenHours: c.GardenHours, Generation: c.WorldGen},
 		Players: filePlayers{AllowFlight: l.AllowFlight, AllowPlotRadio: c.AllowPlotRadio, MaxPlots: c.MaxClaimsPerPlayer,
-			MaxPieces: c.MaxPiecesPerPlayer, MaxSpots: c.MaxSpotsPerPlayer, MaxLandmarks: c.MaxLandmarksPerPlayer, MaxPhotos: c.MaxPhotosPerPlayer, ChatRadius: l.SayRadius},
+			MaxPieces: c.MaxPiecesPerPlayer, MaxSpots: c.MaxSpotsPerPlayer, MaxLandmarks: c.MaxLandmarksPerPlayer, MaxPhotos: c.MaxPhotosPerPlayer, MaxEvents: c.MaxEventsPerPlayer, AllowPortals: c.AllowPortals, Voice: c.Voice, ChatRadius: l.SayRadius},
 		Building: fileBuilding{MaxPiecesPerChunk: l.MaxPiecesPerChunk, BuildReach: l.BuildReach, TerrainReach: l.TerrainReach,
 			BrushMax: l.BrushMax, TerrainMinCM: l.TerrainMinCM, TerrainMaxCM: l.TerrainMaxCM},
 		Avatars: fileAvatars{MaxKB: l.AvatarMaxKB, MaxTris: l.AvatarMaxTris, MinHeight: l.AvatarMinHeight,
@@ -140,6 +144,11 @@ func (f fileConfig) apply(c *Config) {
 	c.MaxClaimsPerPlayer, c.MaxPiecesPerPlayer, c.MaxSpotsPerPlayer = f.Players.MaxPlots, f.Players.MaxPieces, f.Players.MaxSpots
 	c.MaxLandmarksPerPlayer = f.Players.MaxLandmarks
 	c.MaxPhotosPerPlayer = f.Players.MaxPhotos
+	c.MaxEventsPerPlayer, c.AllowPortals, c.Voice = f.Players.MaxEvents, f.Players.AllowPortals, f.Players.Voice
+	c.GardenHours = f.World.GardenHours
+	if c.GardenHours <= 0 {
+		c.GardenHours = 24
+	}
 	c.Limits.SayRadius = f.Players.ChatRadius
 	b := f.Building
 	c.Limits.MaxPiecesPerChunk, c.Limits.BuildReach, c.Limits.TerrainReach = b.MaxPiecesPerChunk, b.BuildReach, b.TerrainReach

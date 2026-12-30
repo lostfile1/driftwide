@@ -96,7 +96,11 @@ const helpText = `Commands:
   /spot add <name>  share where you stand   /spot go <name>  travel there   /spot list   /spot remove <name>
   /landmark make <name>  hide a landmark on your plot for others to find   /landmark go <name>   /landmark list
   /photos  your album (photo mode, F2, takes them; send postcards from there)   /photos delete <n>
-  /bp save|load|list|delete <name>  blueprints (saved on your computer)
+  /bp save|load|list|delete <name>  blueprints (saved on your computer)   /bp send <name> <player>  give one to someone online
+  /event <when> <title>  post an event where you stand (30, 2h, 1d, now)   /event list   /event go <n>   /event cancel <n>
+  /back  return through the last portal you took
+  /heart  give the plot you're on a heart (again: take it back)   /showcase  the most-loved builds   /showcase go <n>
+  /pet <critter>  a critter from your journal follows you (birds, hermit crab, sea turtle)   /pet off
   /invite  get an invite code for friends (also in the Esc menu)
   /time  what time it is   /weather  what the weather's doing
   /perms  what your role lets you do    /roles  every role on this server`
@@ -284,6 +288,14 @@ func (h *Hub) onChat(p *Player, raw string) {
 		r.notice("You travelled to " + p.name + ".")
 	case "/photos", "/album":
 		h.photosCmd(p, strings.Fields(rest))
+	case "/event", "/events":
+		h.eventCmd(p, rest)
+	case "/heart", "/love":
+		h.heartCmd(p)
+	case "/showcase", "/best":
+		h.showcaseCmd(p, rest)
+	case "/pet", "/pets":
+		h.petCmd(p, rest)
 	case "/landmark", "/landmarks", "/lm":
 		h.landmarkCmd(p, rest)
 	case "/spot", "/spots":

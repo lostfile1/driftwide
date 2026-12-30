@@ -37,6 +37,10 @@ var _fp_label: Label
 var _hud: Control
 var _coords: Label
 var _position: Label         # F4: coordinates readout
+var _event_line: Label       # the next event, counting down
+var _talk_label: Label       # voice chat: shown while you hold the talk key
+var events: Array = []       # upcoming events from the server
+var _events_t := 0.0
 var coords_visible: bool:
 	get:
 		return _position != null and _position.visible
@@ -87,6 +91,7 @@ var _opts := {}          # control widgets by setting key
 var _settings := {}
 var prompt_open := false
 var postcards: PostcardsUI       # the postcard card, inbox tab and frame picker
+var visitors: VisitorsUI         # guestbooks and the portal question
 
 
 func _ready() -> void:
@@ -100,6 +105,8 @@ func _ready() -> void:
 	_build_hud()
 	postcards = PostcardsUI.new()
 	_root.add_child(postcards)
+	visitors = VisitorsUI.new()
+	_root.add_child(visitors)
 
 
 # ------------------------------------------------------------ styling
@@ -486,6 +493,16 @@ func _build_hud() -> void:
 	_position.add_theme_constant_override("outline_size", 5)
 	_position.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
 	tl.add_child(_position)
+	_event_line = _label("", 14, Color(1.0, 0.72, 0.85))
+	_event_line.visible = false
+	_event_line.add_theme_constant_override("outline_size", 5)
+	_event_line.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	tl.add_child(_event_line)
+	_talk_label = _label("Talking (people within 40 m hear you)", 15, Color(0.55, 1.0, 0.75))
+	_talk_label.visible = false
+	_talk_label.add_theme_constant_override("outline_size", 5)
+	_talk_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
+	tl.add_child(_talk_label)
 	_perf = _label("", 13, Color(0.75, 1.0, 0.75))
 	_perf.visible = false
 	tl.add_child(_perf)
@@ -570,15 +587,19 @@ func _build_hud() -> void:
 	var help := _make_side_panel("help", "How to play")
 	help.text = """[b]WASD[/b] move   [b]Shift[/b] run   [b]Space[/b] jump / swim up   [b]Ctrl[/b] dive
 [b]Double-tap Space[/b] fly (Space up, Ctrl down, Shift fast; land to stop)
+[b]Hold Space while falling[/b] glide (W faster, S slower, Ctrl dive; let go to drop)
 [b]F[/b] use: sit on seats, open doors, switch lamps and fires, play the jukebox, choose a frame's photo; at the water's edge, fish
+   ride a zipline (posts of the same colour link up), water a garden, sign a guestbook, step through a portal
+   play an instrument: then [b]1-8[/b] play notes (F or Esc stops)
+[b]Hold Y[/b] talk: voice chat to players within 40 m (volume in Settings)
 [b]M[/b] mini map zoom / hide   [b]O[/b] plot panel   [b]Esc[/b] menu: settings, Spots, players
 [b]F2[/b] photo mode (take a picture, then [b]P[/b] sends it as a postcard)   [b]F12[/b] screenshot   [b]F3[/b] performance info   [b]F4[/b] coordinates (Ctrl+F4 copies a /goto)
 [b]Mouse[/b] look   [b]Wheel[/b] zoom   [b]V[/b] first person
 [b]T[/b] or [b]Enter[/b] chat   [b]Tab[/b] who's online   [b]J[/b] journal
 [b]1 2 3[/b] wave / dance / sit   [b]4 5 6[/b] happy / angry / surprised face
-[b]B[/b] build mode, then [b]G[/b] catalog (51 pieces)  [b]Q/E[/b] piece  [b]R[/b] rotate 15° (Shift back)  [b]C[/b] colour
+[b]B[/b] build mode, then [b]G[/b] catalog (64 pieces)  [b]Q/E[/b] piece  [b]R[/b] rotate 15° (Shift back)  [b]C[/b] colour
    [b]LMB[/b] place  [b]RMB[/b] remove  [b]MMB[/b] pick  [b]N[/b] grid size  [b]Shift+wheel[/b] height  [b]Z[/b] undo
-   [b]P[/b] paint  [b]K[/b] copy an area (two clicks)  [b]L[/b] paste  /bp save|load NAME blueprints
+   [b]P[/b] paint  [b]K[/b] copy an area (two clicks)  [b]L[/b] paste  /bp save|load NAME blueprints  /bp send NAME PLAYER
    Aim at a piece and the new one snaps flush against it.
 [b]H[/b] terrain mode: [b]1-8[/b] raise / lower / smooth / flatten / paint / dig water / restore / clear plants
    hold [b]LMB[/b] to sculpt, [b]RMB[/b] for the opposite, [b][ ][/b] brush size, [b]- =[/b] strength, [b]C[/b] ground material, [b]Z[/b] undo
@@ -588,6 +609,10 @@ Everyone appears as [b]nickname#tag[/b]; the tag comes from your key. [b]/name[/
    When two people share a nickname, use the tag: [b]/w Kai#3fa91c hi[/b]
 [b]/claim[/b] makes the chunk your plot, [b]/trust name[/b] lets friends build there
 [b]/landmark make NAME[/b] hides a landmark on your plot: no marker, others find it by walking up to it
+[b]/event 30 Beach party[/b] posts an event where you stand (30 min; or 2h, 1d, now)  /event list  /event go N
+[b]/back[/b] returns through the last portal you took
+[b]/heart[/b] gives the plot you're on a heart  [b]/showcase[/b] the most-loved builds  /showcase go N
+[b]/pet parrot[/b] a critter from your journal follows you (birds, hermit crab, sea turtle)  /pet off
 [b]F1[/b] this help
 
 Glowing landmarks are scattered across the islands: find them first and
@@ -787,6 +812,7 @@ func _build_pause() -> void:
 	_opts["plant_detail"] = _choice(v, "Plants drawn", ["All", "Half", "Few (fastest)"])
 	_opts["radio_mode"] = _choice(v, "Plot radio", ["Off", "Ask first (/radio)", "Always play"])
 	_opts["radio_volume"] = _slider(v, "Radio volume", 0, 100, 1)
+	_opts["voice_volume"] = _slider(v, "Voice chat volume (0: off)", 0, 100, 1)
 	var inv := Button.new()
 	inv.text = "Copy invite code (for friends)"
 	inv.pressed.connect(func() -> void: invite_pressed.emit())
@@ -867,6 +893,7 @@ func _emit_settings() -> void:
 		"view_distance": (_opts["view_distance"] as OptionButton).selected,
 		"plant_detail": (_opts["plant_detail"] as OptionButton).selected,
 		"radio_volume": (_opts["radio_volume"] as HSlider).value,
+		"voice_volume": (_opts["voice_volume"] as HSlider).value,
 	}
 	settings_changed.emit(_settings)
 
@@ -888,6 +915,7 @@ func show_pause(s: Dictionary) -> void:
 	(_opts["view_distance"] as OptionButton).selected = clampi(int(s.get("view_distance", 2)), 0, 2)
 	(_opts["plant_detail"] as OptionButton).selected = clampi(int(s.get("plant_detail", 0)), 0, 2)
 	(_opts["radio_volume"] as HSlider).value = float(s.get("radio_volume", 70))
+	(_opts["voice_volume"] as HSlider).value = float(s.get("voice_volume", 80))
 	_loading_settings = false
 	pause_open = true
 	_pause.visible = true
@@ -1077,3 +1105,45 @@ func _process(delta: float) -> void:
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+
+
+# ------------------------------------------------------------ events
+
+func set_events(list: Array) -> void:
+	events = list
+	_events_t = 0.0
+
+
+static func until_text(secs: float) -> String:
+	if secs <= 0.0:
+		return "happening now"
+	if secs < 3600.0:
+		return "in %d min" % maxi(1, ceili(secs / 60.0))
+	if secs < 48.0 * 3600.0:
+		return "in %dh %02dm" % [int(secs / 3600.0), int(fmod(secs, 3600.0) / 60.0)]
+	return "in %d days" % int(secs / 86400.0)
+
+
+## The soonest event in the next day, counting down (once a second).
+func tick_events(delta: float) -> void:
+	_events_t -= delta
+	if _events_t > 0.0 or _event_line == null:
+		return
+	_events_t = 1.0
+	var now := Garden.now()
+	var best = null
+	for e in events:
+		var at := float(e.get("at", 0))
+		if at - now < 86400.0 and (best == null or at < float(best.get("at", 0))):
+			best = e
+	if best == null:
+		_event_line.visible = false
+		return
+	_event_line.visible = true
+	_event_line.text = "Event: %s, %s  (/event go %d)" % [str(best.get("title", "")),
+		until_text(float(best.get("at", 0)) - now), int(best.get("id", 0))]
+
+
+func set_talking(on: bool) -> void:
+	if _talk_label:
+		_talk_label.visible = on

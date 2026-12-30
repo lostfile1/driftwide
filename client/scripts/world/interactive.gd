@@ -20,6 +20,8 @@ var ui: GameUI
 var sky: SkyCycle
 var wildlife: Wildlife
 var fishing: Fishing
+var ziplines: Ziplines
+var instruments: Instruments
 var my_id := 0
 var enabled := true             # off while building, chatting, in menus
 
@@ -57,6 +59,29 @@ func use() -> void:
 		player.sit_on(_target, _target_seat)
 		return
 	var c: Vector2i = _target.get_meta("chunk")
+	match str(Pieces.def(int(_target.get_meta("kind"))).get("use", "")):
+		"zipline":
+			var ride: Dictionary = ziplines.ride_from(_target) if ziplines else {}
+			if ride.is_empty():
+				ui.toast("This post has no partner yet: build another Zipline Post in the same colour, within 120 m.")
+			else:
+				player.start_zip(ride["a"], ride["b"], float(ride["sag"]))
+			return
+		"guestbook":
+			net.send({"t": "gb_get", "c": [c.x, c.y], "id": int(_target.get_meta("piece_id"))})
+			return
+		"portal":
+			var addr := str(_target.get_meta("text", ""))
+			if addr != "":
+				ui.visitors.ask_portal(addr)
+			return
+		"instrument":
+			if instruments:
+				if instruments.playing == _target:
+					instruments.stop()
+				else:
+					instruments.start(_target)
+			return
 	if bool(Pieces.def(int(_target.get_meta("kind"))).get("frame", false)):
 		# a Photo Frame: pick one of your photos for it (the server checks you may)
 		ui.postcards.set_meta("frame", [c.x, c.y, int(_target.get_meta("piece_id"))])
@@ -192,6 +217,21 @@ func _hint() -> String:
 			if s == 0:
 				return "F  Play a tune"
 			return "F  Turn the jukebox off" if s >= TUNES.size() else "F  Next tune"
+		"zipline":
+			return "F  Ride the zipline (Space lets go)"
+		"garden":
+			var planted := float(_target.get_meta("a", 0.0))
+			if Garden.fraction(planted) >= 1.0:
+				return "%s  (fully grown)" % Pieces.piece_name(kind)
+			return "F  Water it  (%s)" % Garden.time_left_text(planted)
+		"guestbook":
+			return "F  Read and sign the guestbook"
+		"portal":
+			return "F  Portal to %s" % str(_target.get_meta("text", "?"))
+		"instrument":
+			if instruments and instruments.playing == _target:
+				return "1-8  play notes    F  stop"
+			return "F  Play the %s" % Pieces.piece_name(kind).to_lower()
 	return ""
 
 
@@ -438,3 +478,22 @@ static func _to_wav(buf: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		w.loop_end = buf.size()
 	return w
+
+
+## The server's answer to watering: "grow" (it worked; for everyone nearby)
+## or "grown" (just for you: fully grown, or watered too recently).
+func on_grow(msg: Dictionary) -> void:
+	Garden.sync(float(msg.get("now", 0)))
+	var planted := float(msg.get("a", 0))
+	match str(msg.get("t", "")):
+		"grow":
+			if int(msg.get("by", 0)) != my_id:
+				return
+			ui.toast("Watered! It's " + Garden.time_left_text(planted) + ".")
+			Sfx.play("splash", -8.0, 1.3)
+		"grown":
+			if bool(msg.get("full", false)):
+				ui.toast("This one's fully grown.")
+			else:
+				var mins := ceili(float(msg.get("wait", 0)) / 60.0)
+				ui.toast("Already watered. It can have more in %d min (%s)." % [mins, Garden.time_left_text(planted)])

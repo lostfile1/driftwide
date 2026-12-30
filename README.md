@@ -290,6 +290,12 @@ Roles are stored with each player's account in `data/accounts.json`, so they sur
   - Catches are the collection journal's fish, the far-out ones only far out, and new ones go into your journal. Moving, jumping or swimming packs up.
   - You hold each catch up for a moment before letting it go, and the journal counts how many of each fish you've caught (Clownfish ×3).
   - Everyone sees your rod, line and bobber. The rod goes in your right hand: for custom avatars, a bone named like `hand_r`, `RightHand` or `hand.R`, or where the hands would be without one. A `fish` animation plays if the model has one, or its idle.
+- **Plot hearts and the showcase:** stand on a plot you like and type `/heart`. You can't heart your own, and each person gives a build one heart (`/heart` again takes it back). A named plot counts as one build across all its chunks. `/showcase` lists the most-loved builds and `/showcase go 2` takes you to one. The owner gets a note when someone hearts their plot.
+- **Pets:** `/pet parrot` brings a critter from your collection journal along. Birds flutter beside your head and perch on your shoulder when you stand still. A hermit crab or sea turtle waddles along behind you. Any bird, the hermit crab or the sea turtle can be a pet, once you've found one. `/pet` lists yours, and `/pet off` leaves it at home. Everyone sees your pet.
+- **Voice chat:** hold **Y** to talk, and players within 40 m hear you, quieter the further away they are. Your microphone only runs while you hold the key, and a sign shows over the head of whoever's talking.
+  - It's compressed to phone-call quality: about 6 KB a second while someone talks. The server passes it to nearby players and keeps nothing.
+  - Muted players and anyone without the `chat` permission can't use it. Server owners can turn it off with `players.voice`, and players can set its volume, or turn it off, in Settings.
+- **Events:** `/event 30 Beach party` posts an event at the place you're standing, starting in 30 minutes. You can also write `90m`, `2h`, `1d` or `now`, up to a week ahead. Everyone online sees a countdown to the next one under the server name, and the server announces it ten minutes before and again when it starts. `/event list` shows what's coming up, `/event go 3` takes you there, and `/event cancel 3` cancels one of yours. Events disappear two hours after they start. Posting one needs the `spot` permission. Each player can have two coming up at once (`players.max_events`), and staff with `manage_spots` can cancel anyone's.
 - **Night life:** after dusk, fireflies drift over the land around you, a metre or two above the ground. They stay off the sea and the mountaintops, hide from the rain and fade out at dawn. Swimming at night stirs up blue-green sparkles in the water, for every swimmer. It's all in the game, with nothing sent to the server.
 - **Custom avatar swimming and flying:** models with animations are shown exactly as animated, so lie flat in your swim animation. Only models with no animations at all are tipped over by the game.
 - **Hidden landmarks made by players:** stand on your own plot and type `/landmark make Old Lighthouse`.
@@ -309,14 +315,14 @@ Roles are stored with each player's account in `data/accounts.json`, so they sur
 
 Press **B** for build mode and **G** for the catalog.
 
-- **51 pieces in 7 categories:**
+- **64 pieces in 7 categories:**
   - Structure: floors, walls, windows, door frames and doors that open, arches, pillars, beams, fences, railings, stairs, ramps, ladders
   - Roofs: slope, steep, peak, flat, thatch hut, thatch slope
-  - Docks & beach: dock planks and posts, rope bridges, umbrellas, surfboards, hammocks, fire pits, campfires (fires flicker and crackle)
+  - Docks & beach: dock planks and posts, rope bridges, umbrellas, surfboards, hammocks, fire pits, campfires (fires flicker and crackle), zipline posts
   - Lights: tiki torches, lantern posts, hanging lanterns (lamps come on by themselves at dusk)
-  - Furniture: benches, chairs, tables, beds, shelves, rugs, counters, crates, barrels, potted plants, a jukebox with five tunes
-  - Nature: palm trees, flower beds, hedges, boulders
-  - Signs: post and wall signs with your own text
+  - Furniture: benches, chairs, tables, beds, shelves, rugs, counters, crates, barrels, potted plants, a jukebox with five tunes, a guestbook, a steel drum, a ukulele and bongos
+  - Nature: palm trees, flower beds, hedges, boulders, garden pieces that grow (palm saplings, flower seeds, veggie patches), and water: deep and shallow water blocks, waterfalls and fountains
+  - Signs: post and wall signs with your own text, photo frames, portals to other servers
 - **16 colours** and **rotation in 15° steps.**
 - **Smart snapping:** aim at an existing piece and the new one locks flush against the face you're pointing at, in that piece's rotation. Floors tile edge to edge, walls stack, lanterns hang under beams. On open ground it snaps to the grid. **N** cycles the grid through 1 m, 0.5 m, 0.25 m and free placement. **Shift+wheel** (or PgUp/PgDn) raises or lowers a piece.
 - **Tools:**
@@ -325,6 +331,14 @@ Press **B** for build mode and **G** for the catalog.
   - **Z** undo: covers placements, removals and whole pastes, 100 steps deep.
 - **Copy and paste:** press **K** and click two corners to copy everything in that area, up to 1,024 pieces. Press **L** to paste and **R** to turn the copy.
 - **Blueprints:** `/bp save NAME`, `/bp load NAME`, `/bp list` and `/bp delete NAME`. They're saved as small JSON files in your Driftwide user folder, so you can trade them with friends and use them on any server.
+  - `/bp send NAME PLAYER` hands one straight to someone who's online. It lands in their blueprints folder (renamed if they already have one by that name), ready for `/bp load`. The server only passes it along, and the receiving game checks every piece.
+  - `/bp folder` opens the folder, for sharing the files some other way.
+- **Gardens:** Palm Saplings, Flower Seeds and Veggie Patches grow over real time, through four stages: seed, sprout, growing and fully grown. A sapling ends up as a full palm, seeds become a flower bed in the colour you painted them, and veggie patches fill out with pumpkins and melons. Full growth takes a day by default (`world.garden_hours`). Nothing wilts or needs looking after. Anyone allowed to use things on the plot can water a plant with **F**, which moves it on by a twelfth of the growing time, once an hour per plant. Aim at one to see how long it has left.
+- **Guestbooks:** visitors press **F** to read the book and sign it, up to 140 letters. Each person can sign a given book once every ten minutes. The book keeps its newest 100 signatures. Its owner gets a note when someone signs while they're online, and can clear it.
+- **Zipline posts:** each post links to the nearest post painted the **same colour** within 120 m, and a sagging cable appears between them. Press **F** at a post to ride to the other one: faster downhill, but it never stalls uphill. **Space** lets go mid-ride. Paint a post a different colour to re-route it.
+- **Water:** Deep Water (2 m) and Shallow Water (0.5 m) are see-through, rippling blocks that you walk and swim through. Stack them, or put them in a hole you've dug, to make pools, ponds and moats. Deep Water is deep enough to swim in, and swimming works just like in the sea. Waterfalls stream down and spray at the bottom. Fountains are solid stone basins with a spout. Both make a rushing sound up close. Paint tints the water slightly.
+- **Instruments:** the Steel Drum, Ukulele and Bongos. Press **F** at one to play, then the number keys **1-8** play its notes. They're on a pentatonic scale, so whatever you play sounds right together. Everyone within about 48 m hears you, so several people can jam. Walk away, or press F or Esc, to stop. All the sounds are made by the game itself; there are no audio files.
+- **Portals:** a stone arch that links to another Driftwide server. When you place one you type the server's address, like `example.com:7777`, and it shows above the arch. Press **F** and the game asks first, then you leave this server and join that one with the same key, name and avatar. `/back` takes you back to where you came from. The login stays safe on servers you don't know: your signature is tied to each server's own certificate, so one server can't use it to log in as you somewhere else. Server owners can turn portals off with `players.allow_portals`.
 - **Plots:**
   - `/claim` makes the chunk you're standing in your plot. Plot borders glow in build mode: green where you can build, orange where you can't.
   - `/trust name` lets a friend build on all your plots, and `/untrust name` takes that back.
@@ -379,6 +393,7 @@ Press **H** for terrain mode. A ring on the ground shows your brush: teal where 
 
 ## Getting around
 
+- **Gliding:** jump off something high, then press and **hold Space** while you're falling to open a hang glider. You glide where you're looking: W speeds up, S slows down, A/D drift sideways, Ctrl dives. Let go of Space to fold it. Everyone can glide, even on servers without flight, and other players see your glider.
 - **Flight:** double-tap Space to fly. Space rises, Ctrl descends, and Shift flies fast. Touching the ground ends flight. Server owners can turn it off with `limits.allow_flight`. Flying over Uncharted Waters still drains your stamina.
 - **Mini map (top right):** north is up, you're the red arrow in the middle and it turns with your camera. The land is drawn on your machine from the world seed. The server adds which land is charted (uncharted land is fogged) and where the plots are: green for yours, teal where you're trusted, orange for others. It also shows what people have changed, for about 500 m around you: buildings in their colours, and land that's been raised, dug or painted. Building or digging nearby updates it within a couple of seconds. You'll also see other players (white dots), landmarks you've discovered, and Spots (gold stars). Spots just off the edge are pinned to the border so you can head for them. Press **M** to cycle 192 m → 384 m → 768 m across → hidden; your choice is remembered.
 - **Coordinates (F4):** shows where you are in metres from the middle of the world (the same X, Y and Z that `/goto` takes), which way you're facing, your chunk and how far out you are. **Ctrl+F4** copies a `/goto` line for the spot you're standing on, to paste to a friend or keep. The game remembers whether it's shown.
@@ -428,7 +443,7 @@ You start in first person; V switches to third person.
 
 WASD move · Shift run · Space jump/swim up · Ctrl dive · Mouse look · Wheel zoom · V first person · F use / sit / note down · T/Enter chat · `/` command · Tab players · J journal · F1 help · Esc free mouse
 
-Getting around: double-tap Space fly · M mini map · O plot panel · Esc menu (settings, Spots, players) · F2 photo mode · F12 screenshot · F3 performance info · F4 coordinates (Ctrl+F4 copies a `/goto` for where you are)
+Getting around: hold Y to talk · hold Space while falling to glide · F at a zipline post to ride it · double-tap Space fly · M mini map · O plot panel · Esc menu (settings, Spots, players) · F2 photo mode · F12 screenshot · F3 performance info · F4 coordinates (Ctrl+F4 copies a `/goto` for where you are)
 
 Terrain mode: H toggle · X plant-clearing brush · 1–8 tool · LMB apply · RMB opposite · [ ] size · - = strength · C material · MMB sample height · Z undo
 
@@ -440,8 +455,8 @@ Each message is a 4-byte big-endian length followed by a JSON object with a `"t"
 
 | Direction | Messages |
 |---|---|
-| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `use`, `terrain`, `chat`, `discover`, `spot`, `catch`, `photo_up`, `photo_get`, `postcard`, `frame`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
-| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `pstate`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `journal_remove`, `spotted`, `caught`, `photo`, `photo_ok`, `album`, `postcard`, `frame`, `critters`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
+| Client → server | `auth`, `state`, `chunks`, `build`, `build_many`, `unbuild`, `paint`, `use`, `terrain`, `chat`, `discover`, `spot`, `catch`, `photo_up`, `photo_get`, `postcard`, `frame`, `gb_get`, `gb_sign`, `gb_clear`, `bp_send`, `note`, `voice`, `blackout`, `avatar_begin`, `avatar_part`, `avatar_end`, `avatar_get`, `ping` |
+| Server → client | `hello`, `welcome`, `denied`, `players`, `join`, `leave`, `rename`, `states` (10 Hz, interest-managed), `chunk`, `piece`, `unpiece`, `repaint`, `pstate`, `claim`, `terrain`, `chat`, `teleport`, `journal_add`, `journal_remove`, `spotted`, `caught`, `photo`, `photo_ok`, `album`, `postcard`, `frame`, `critters`, `grow`, `grown`, `guestbook`, `events`, `blueprint`, `note`, `voice`, `pet`, `avatar`, `avatar_send`, `avatar_ok`, `avatar_data`, `slow`, `pong` |
 
 The server is authoritative:
 
@@ -492,6 +507,17 @@ The server is authoritative:
   - Only someone who can build on the plot can change a frame, and its picture is saved.
   - Deleting photos shrinks the album.
   - Catches only count for real fish near your bobber, with the far-out fish only far out. The first catch of a species goes into the journal, and later catches just add to the count.
+- A hearts, pets, instruments and voice test passes:
+  - You can't heart your own plot. A heart counts once, and giving it again takes it back. The showcase lists the build and takes a far-away player to it.
+  - A pet has to be in your journal and has to be a bird, the hermit crab or the sea turtle. Everyone is told, and it's remembered.
+  - Notes from an instrument reach players nearby but not far away, and notes off the scale are dropped.
+  - Voice reaches players nearby but not far away, and nothing gets through once the server switches it off.
+- A gardens, guestbooks, events, portals and blueprints test passes:
+  - A planted sapling is stamped with the time. Watering moves it on, and a second watering straight away is refused.
+  - A guestbook signature reaches the book, and its owner is told. Signing twice in a row is refused, and only the owner can clear it.
+  - Portals refuse a missing address, web links, spaces, a bad port and the server's own address, and fill in the default port.
+  - Events can be posted, listed, visited and cancelled. The limit and the one-week cap hold, nobody can cancel someone else's, the start is announced, and old events are cleared away.
+  - A blueprint reaches someone online, and junk is refused.
 - A collection journal test passes: sightings are recorded once, made-up species and sightings from too far away are refused, the far-out species can't be logged near the middle and can be 3 km out.
 - A soak run passed: 16 bots flying outward at 150 m/s for 6 minutes (`tools/soak.sh`).
 - A first-admin test passes: the first player becomes admin and it's saved to `permissions.json`, the second player doesn't, and it never happens a second time, even after a restart with the admin list emptied.

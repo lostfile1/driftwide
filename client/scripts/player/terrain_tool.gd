@@ -167,7 +167,7 @@ func _ray() -> Dictionary:
 	var center := cam.get_viewport().get_visible_rect().size * 0.5
 	var from := cam.project_ray_origin(center)
 	var to := from + cam.project_ray_normal(center) * (reach + player.arm.spring_length + 10.0)
-	var q := PhysicsRayQueryParameters3D.create(from, to)
+	var q := PhysicsRayQueryParameters3D.create(from, to, 1)   # the ground and solid pieces, not water
 	var ex: Array[RID] = [player.get_rid()]
 	q.exclude = ex
 	return player.get_world_3d().direct_space_state.intersect_ray(q)

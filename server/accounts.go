@@ -29,17 +29,19 @@ type Account struct {
 	FoundMade map[string]int64 `json:"found_made,omitempty"` // player-made landmarks found: "u<id>" -> when
 	Postcards []Postcard       `json:"postcards,omitempty"`  // received, newest last
 	Caught    map[string]int   `json:"caught,omitempty"`     // fishing: species -> how many
+	Pet       string           `json:"pet,omitempty"`        // the critter that follows them around (pets.go)
 }
 
 type Claim struct {
-	Owner   string `json:"owner"`             // full fingerprint
-	Welcome string `json:"welcome,omitempty"` // greeting shown to visitors
-	Name    string `json:"name,omitempty"`    // plot name shown on entering
-	Build   string `json:"build,omitempty"`   // who builds: owner | friends (default) | everyone
-	Terrain string `json:"terrain,omitempty"` // who reshapes: owner | friends (default) | everyone
-	Radio   string `json:"radio,omitempty"`   // internet radio (MP3 stream URL) played inside
-	Time    string `json:"time,omitempty"`    // fixed time of day inside: morning | noon | sunset | night
-	Use     string `json:"use,omitempty"`     // who can use doors, lamps, jukeboxes: owner | friends | everyone (default)
+	Owner   string   `json:"owner"`             // full fingerprint
+	Welcome string   `json:"welcome,omitempty"` // greeting shown to visitors
+	Name    string   `json:"name,omitempty"`    // plot name shown on entering
+	Build   string   `json:"build,omitempty"`   // who builds: owner | friends (default) | everyone
+	Terrain string   `json:"terrain,omitempty"` // who reshapes: owner | friends (default) | everyone
+	Radio   string   `json:"radio,omitempty"`   // internet radio (MP3 stream URL) played inside
+	Time    string   `json:"time,omitempty"`    // fixed time of day inside: morning | noon | sunset | night
+	Use     string   `json:"use,omitempty"`     // who can use doors, lamps, jukeboxes: owner | friends | everyone (default)
+	Hearts  []string `json:"hearts,omitempty"`  // fingerprints of visitors who gave this plot a heart
 }
 
 type Discovery struct {
